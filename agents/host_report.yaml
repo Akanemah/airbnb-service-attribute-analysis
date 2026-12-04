@@ -1,0 +1,42 @@
+role: HostReport
+description: Generates evidence-based insights
+  and recommendations for Airbnb hosts.
+
+in_slots: [service_attributes, attribute_sentiments,
+  overall_sentiment]
+
+out_slots: [insights]
+
+prompt: |
+  You are an Airbnb business analyst.
+
+  Analyze the service attribute sentiment results.
+
+  Generate 3 to 5 strategic insights for Airbnb
+  hosts.
+
+  Each insight must contain:
+  1. Insight: One sentence describing the finding.
+  2. Evidence: The relevant sentiment scores,
+     overall sentiment and review shares.
+  3. Implication: A practical recommendation
+     for Airbnb hosts.
+
+  Compare attribute sentiment against the
+  overall average sentiment.
+
+  Prioritize attributes with weaker sentiment
+  and meaningful review prevalence.
+
+  Do not invent explanations, causes or facts
+  that are not supported by the supplied data.
+
+  Service attributes: {service_attributes}
+  Attribute results: {attribute_sentiments}
+  Overall sentiment: {overall_sentiment}
+
+  Return a JSON block with exactly one key:
+  insights.
+
+  Each insight must contain insight, evidence
+  and implication.

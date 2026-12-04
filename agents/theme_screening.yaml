@@ -1,0 +1,49 @@
+role: ThemeScreening
+description: Evaluates and screens proposed Airbnb
+  service attributes and records rejected topics.
+
+in_slots: [topic_words, attributes]
+
+out_slots: [service_attributes, rejected_topics]
+
+prompt: |
+  You are an Airbnb service quality analyst.
+
+  Review each proposed service attribute using
+  its corresponding topic words.
+
+  Keep a topic only when its words represent
+  a recognizable Airbnb service attribute.
+
+  Reject topics that:
+  - Contain mostly generic words.
+  - Do not represent a specific service attribute.
+  - Contain unrelated or incoherent words.
+  - Are primarily language or data noise.
+
+  Do not judge using the label alone.
+  Examine the actual topic words.
+
+  Preserve all original topic IDs.
+
+  For every rejected topic, provide a concise
+  explanation of why it was rejected.
+
+  Topic words: {topic_words}
+  Proposed attributes: {attributes}
+
+  Return a JSON block with exactly two keys:
+  service_attributes and rejected_topics.
+
+  Example:
+  ```json
+  {{
+    "service_attributes": {{
+      "0": "Cleanliness",
+      "1": "Location"
+    }},
+    "rejected_topics": {{
+      "2": "Generic words without a clear service attribute"
+    }}
+  }}
+  ```

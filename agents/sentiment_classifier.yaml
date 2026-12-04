@@ -1,0 +1,5 @@
+role: SentimentClassifier 
+description: Calculates VADER compound sentiment scores for Airbnb guest reviews
+in_slots: [reviews]
+out_slots: [sentiments]
+tools: classify_sentiment

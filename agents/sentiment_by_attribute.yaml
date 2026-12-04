@@ -1,0 +1,10 @@
+role: SentimentByAttribute
+description: Calculates weighted average sentiment
+  and review prevalence for accepted Airbnb
+  service attributes.
+
+in_slots: [sentiments, theta, service_attributes]
+
+out_slots: [attribute_sentiments, overall_sentiment]
+
+tool: calculate_attribute_sentiment

@@ -1,0 +1,5 @@
+role: TopicModeling
+description: Identifies recurring service-related topics in Airbnb reviews using LDA.
+in_slots: [reviews, num_topics, stopwords]
+out_slots: [topic_words, theta]
+tool: model_topics
