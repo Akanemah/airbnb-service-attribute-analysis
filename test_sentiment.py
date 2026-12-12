@@ -1,5 +1,5 @@
 
-from airbnb_tools import prepare_reviews, classify_sentiment
+from tools import prepare_reviews, classify_sentiment
 
 # Prepare the reviews
 result = prepare_reviews("data/reviews.csv")

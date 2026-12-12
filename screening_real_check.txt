@@ -1,0 +1,120 @@
+INFO agora: Iteration 1: running DataPreparation
+[1/7] DataPreparation running...
+INFO agora: DataPreparation executed
+[1/7] DataPreparation finished in 31.08s
+  original_reviews: 10156
+  after_missing_removal: 10156
+  after_html_cleanup: 10156
+  after_duplicate_removal: 10098
+  after_short_removal: 9693
+  after_language_filter: 9006
+  after_template_removal: 9006
+  final_reviews: 9006
+INFO agora: DataPreparation took 31.1s
+INFO agora: Iteration 1: running TopicModeling
+Agent DataPreparation executed
+[2/7] TopicModeling running...
+INFO agora: TopicModeling executed
+[2/7] TopicModeling finished in 34.44s
+  theta shape: (9006, 15)
+  Topic 0: great, apartment, location, building, room
+  Topic 1: apartment, place, stay, walk, toronto
+  Topic 2: stay, hosts, amy, graeme, friendly
+  Topic 3: room, graeme, place, amy, nice
+  Topic 4: house, really, stay, good, enjoyed
+  Topic 5: time, home, toronto, place, stay
+  Topic 6: great, place, recommend, location, stay
+  Topic 7: lucille, beautiful, alan, lake, view
+  Topic 8: easy, julie, stay, access, hugh
+  Topic 9: good, stay, apartment, home, like
+  Topic 10: great, place, location, stay, host
+  Topic 11: stay, home, toronto, place, fantastic
+  Topic 12: place, great, time, amazing, check
+  Topic 13: kitchen, parking, space, stay, bathroom
+  Topic 14: amazing, host, location, robert, stay
+INFO agora: TopicModeling took 34.4s
+INFO agora: Iteration 1: running AttributeLabeler
+Agent TopicModeling executed
+[3/7] AttributeLabeler running...
+INFO agora: AttributeLabeler executed
+[3/7] AttributeLabeler finished in 2.71s
+  Topic 0: Apartment location and layout
+  Topic 1: Walkable neighborhood and dining
+  Topic 2: Host friendliness and hospitality
+  Topic 3: Cleanliness and room quality
+  Topic 4: Comfort and cleanliness
+  Topic 5: Overall comfort and atmosphere
+  Topic 6: Location and recommendation value
+  Topic 7: Lake view and scenic surroundings
+  Topic 8: Accessibility and convenience
+  Topic 9: General accommodation quality
+  Topic 10: Location cleanliness and comfort
+  Topic 11: Host and location satisfaction
+  Topic 12: Host and venue atmosphere
+  Topic 13: Kitchen parking and facilities
+  Topic 14: Host quality and location
+INFO agora: AttributeLabeler took 2.7s
+INFO agora: Iteration 1: running ThemeScreening
+Agent AttributeLabeler executed
+[4/7] ThemeScreening running...
+INFO agora: ThemeScreening executed
+[4/7] ThemeScreening finished in 2.89s
+  Kept 0: Apartment location and transit access
+  Kept 1: Walkable neighborhood with dining and cleanliness
+  Kept 2: Host friendliness and local recommendations
+  Kept 3: Room cleanliness and condition
+  Kept 4: Comfort and cleanliness
+  Kept 5: Overall comfort and homey atmosphere
+  Kept 7: Lake view and scenic surroundings
+  Kept 8: Accessibility and convenient access
+  Kept 10: Location, cleanliness, and comfort
+  Kept 11: Host quality and location satisfaction
+  Kept 12: Host quality and venue atmosphere
+  Kept 13: Kitchen, parking, and facility amenities
+  Kept 14: Host quality and location
+  Rejected 6: Pure evaluative language ('great', 'highly recommend', 'perfect') without substantive service attribute words beyond generic location praise.
+  Rejected 9: Generic and incoherent words ('like', 'really', '10') that do not coherently identify a specific service attribute.
+INFO agora: ThemeScreening took 2.9s
+INFO agora: Iteration 1: running SentimentClassifier
+Agent ThemeScreening executed
+[5/7] SentimentClassifier running...
+INFO agora: SentimentClassifier executed
+[5/7] SentimentClassifier finished in 4.08s
+  Scores: 9006
+  Mean: 0.8820932489451477; positive (>= 0.05): 98.62%; negative (<= -0.05): 0.73%
+INFO agora: SentimentClassifier took 4.1s
+INFO agora: Iteration 1: running SentimentByAttribute
+Agent SentimentClassifier executed
+[6/7] SentimentByAttribute running...
+INFO agora: SentimentByAttribute executed
+[6/7] SentimentByAttribute finished in 0.02s
+  Overall sentiment: 0.8820932489451477
+  Topic 0 (Apartment location and transit access): sentiment=0.8352617914851209, share=0.053952118250418936, gap=-0.046831457460026815
+  Topic 13 (Kitchen, parking, and facility amenities): sentiment=0.8421837920146596, share=0.03984943993511513, gap=-0.039909456930488085
+  Topic 1 (Walkable neighborhood with dining and cleanliness): sentiment=0.8576978608979312, share=0.07593093904260978, gap=-0.024395388047216526
+  Topic 10 (Location, cleanliness, and comfort): sentiment=0.8765486651567107, share=0.14729731456687822, gap=-0.00554458378843703
+  Topic 14 (Host quality and location): sentiment=0.8773956818299777, share=0.049492485005069954, gap=-0.004697567115169998
+  Topic 4 (Comfort and cleanliness): sentiment=0.8774898940817413, share=0.06524439258342228, gap=-0.004603354863406461
+  Topic 3 (Room cleanliness and condition): sentiment=0.885689616967584, share=0.08012585543487973, gap=0.003596368022436236
+  Topic 11 (Host quality and location satisfaction): sentiment=0.889065574371193, share=0.07307558774353057, gap=0.006972325426045312
+  Topic 8 (Accessibility and convenient access): sentiment=0.8898385901892139, share=0.03706127795159663, gap=0.007745341244066117
+  Topic 12 (Host quality and venue atmosphere): sentiment=0.8913155541147493, share=0.06482319177653412, gap=0.009222305169601541
+  Topic 5 (Overall comfort and homey atmosphere): sentiment=0.8972786065074122, share=0.06420860610274987, gap=0.015185357562264468
+  Topic 2 (Host friendliness and local recommendations): sentiment=0.9002971624870362, share=0.06371688141826558, gap=0.01820391354188844
+  Topic 7 (Lake view and scenic surroundings): sentiment=0.9234687828394268, share=0.040556651470752894, gap=0.04137553389427906
+INFO agora: SentimentByAttribute took 0.0s
+INFO agora: Iteration 1: running HostReport
+Agent SentimentByAttribute executed
+[7/7] HostReport running...
+INFO agora: HostReport executed
+[7/7] HostReport finished in 19.53s
+  Attribute 10, the single largest-share attribute in the table, has sentiment slightly below the overall sentiment, so it is a high-weight area to keep monitoring even though the gap is small.
+  Attributes 0 and 13 have the lowest sentiment scores in the table and sit clearly below the overall sentiment, though their shares are comparatively modest.
+  Attribute 1 has below-overall sentiment together with one of the larger shares, which makes it a relatively weaker area that carries more weight than attributes 0 and 13.
+  Attributes 7, 2 and 5 have the three highest sentiment scores, all above the overall sentiment, and are strengths worth maintaining.
+  Attributes 3 and 11 are slightly above the overall sentiment and have comparatively large shares, so they are strengths with some weight.
+INFO agora: HostReport took 19.5s
+Agent HostReport executed
+Topic coverage check passed for 15 topics.
+Report saved to: C:\Users\virae\Downloads\5301AProject\Assign03_CustomerVoiceAnalysis_Airbnb\airbnb-service-attribute-analysis\report.md
+Recorded 122 events -> trace.json (ok)

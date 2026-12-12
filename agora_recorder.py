@@ -24,6 +24,7 @@ inside that agent returns the canned text instead of calling the API (no key nee
 import argparse
 import json
 import os
+from pathlib import Path
 import runpy
 import sys
 import time
@@ -247,7 +248,7 @@ class Recorder:
             "source": source,
             "events": self.events,
         }
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "x", encoding="utf-8") as f:
             json.dump(trace, f, indent=1, ensure_ascii=False)
 
 
@@ -258,6 +259,9 @@ def main():
     ap.add_argument("--stub-llm", help="JSON file {agent_name: canned response}")
     args = ap.parse_args()
 
+    if Path(args.out).exists():
+        raise FileExistsError(f"Preserving existing trace; ask before replacing it: {args.out}")
+
     stub = None
     if args.stub_llm:
         with open(args.stub_llm, encoding="utf-8") as f:
@@ -267,6 +271,10 @@ def main():
 
     rec = Recorder(stub)
     sys.path.insert(0, os.path.dirname(os.path.abspath(args.script)))
+    # Install patches before running the target, including from a source checkout.
+    framework_root = Path(__file__).resolve().parent / "agora"
+    if (framework_root / "agora" / "__init__.py").is_file():
+        sys.path.insert(0, str(framework_root))
     rec.install()
     status = "ok"
     try:

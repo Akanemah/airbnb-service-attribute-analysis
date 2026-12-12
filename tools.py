@@ -1,9 +1,66 @@
 
 import pandas as pd
 import re
+import langid
+from collections import Counter
+from pathlib import Path
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, ENGLISH_STOP_WORDS
 from sklearn.decomposition import LatentDirichletAllocation
+
+STOPWORD_NAMES_FILE = Path(__file__).resolve().parent / "stopword_names.txt"
+PROTECTED_SERVICE_WORDS = {"wifi", "tv", "ac", "netflix", "bbq"}
+CUSTOM_STOP_WORDS = {
+    "airbnb", "stay", "stayed", "staying", "place", "toronto", "really", "us",
+    "great", "good", "nice", "amazing", "perfect", "lovely", "wonderful",
+    "fantastic", "excellent", "awesome", "recommend", "highly", "definitely",
+    "best", "beautiful",
+}
+
+
+def build_stopwords(comments):
+    """Build topic stop words and save corpus-derived proper-name candidates.
+
+    Candidates have at least 20 total occurrences, at least one noninitial
+    occurrence, and an uppercase first letter in at least 90% of noninitial
+    occurrences. Sentence starts follow . ! ?, newlines and HTML paragraph
+    breaks. Count alphabetic tokens of at least two letters, lowercased as in
+    CountVectorizer. This heuristic can also identify place names or languages.
+    Review text is never changed. An existing, different names file is preserved.
+    """
+    total = Counter()
+    noninitial = Counter()
+    capitalized = Counter()
+    for comment in comments:
+        if not isinstance(comment, str):
+            continue
+        text = re.sub(r"(?i)<br\s*/?>|</(?:p|div)\s*>", "\n", comment)
+        text = re.sub(r"<[^>]*>", " ", text)
+        for sentence in re.split(r"[.!?\r\n]+", text):
+            for index, token in enumerate(re.findall(r"(?u)\b[^\W\d_]+\b", sentence)):
+                word = token.lower()
+                if len(word) < 2:
+                    continue
+                total[word] += 1
+                if index > 0:
+                    noninitial[word] += 1
+                    capitalized[word] += int(token[0].isupper())
+    names = sorted(word for word, count in total.items()
+                   if count >= 20 and noninitial[word] > 0
+                   and 10 * capitalized[word] >= 9 * noninitial[word]
+                   and word not in PROTECTED_SERVICE_WORDS)
+    contents = "".join(f"{name}\n" for name in names)
+    if STOPWORD_NAMES_FILE.exists():
+        if STOPWORD_NAMES_FILE.read_text(encoding="utf-8") != contents:
+            raise FileExistsError(
+                f"Preserving existing {STOPWORD_NAMES_FILE}; ask before replacing "
+                "the names list for a different corpus or configuration.")
+    else:
+        with STOPWORD_NAMES_FILE.open("x", encoding="utf-8") as output:
+            output.write(contents)
+    return sorted((set(ENGLISH_STOP_WORDS) | CUSTOM_STOP_WORDS | set(names))
+                  - PROTECTED_SERVICE_WORDS)
+
 
 def prepare_reviews(corpus_file):
     """
@@ -19,45 +76,52 @@ def prepare_reviews(corpus_file):
     # 1. Load the dataset
     df = pd.read_csv(corpus_file)
 
-    original_count = len(df)
+    cleaning_stats = {"original_reviews": len(df)}
 
     # 2. Check that the comments column exists
     if "comments" not in df.columns:
         raise ValueError("The dataset must contain a 'comments' column.")
 
     # 3. Remove reviews with missing or blank comments
-    df = df.dropna(subset=["comments"])
+    df = df.dropna(subset=["comments"]).copy()
     df["comments"] = df["comments"].astype(str).str.strip()
     df = df[df["comments"] != ""]
 
-    after_missing_removal = len(df)
+    cleaning_stats["after_missing_removal"] = len(df)
 
-    # 4. Remove exact duplicate rows
-    df = df.drop_duplicates()
-
-    after_duplicates = len(df)
-
-    # 5. Clean whitespace and line breaks
+    # 4. Replace HTML tags with spaces, normalize whitespace, and drop blanks.
     df["comments"] = df["comments"].apply(
-        lambda text: re.sub(r"\s+", " ", text).strip()
+        lambda text: re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text)).strip()
     )
+    df = df[df["comments"] != ""].copy()
+    cleaning_stats["after_html_cleanup"] = len(df)
 
-    # 6. Remove any reviews that became blank
-    df = df[df["comments"] != ""]
+    # 5. Compare normalized comment text, regardless of other row metadata.
+    df = df.drop_duplicates(subset=["comments"]).copy()
+    cleaning_stats["after_duplicate_removal"] = len(df)
 
-    # 7. Randomly sample up to 10,000 reviews
+    # 6. Retain reviews with at least five whitespace-separated words.
+    df = df[df["comments"].str.split().str.len() >= 5].copy()
+    cleaning_stats["after_short_removal"] = len(df)
+
+    # 7. Classify before sampling so all eligible rows receive the same filters.
+    languages = df["comments"].map(lambda text: langid.classify(text)[0])
+    df = df[languages == "en"].copy()
+    cleaning_stats["after_language_filter"] = len(df)
+
+    # 8. Remove automated messages case-insensitively.
+    templates = r"The host canceled this reservation|This is an automated posting"
+    df = df[~df["comments"].str.contains(templates, case=False, regex=True)].copy()
+    cleaning_stats["after_template_removal"] = len(df)
+
+    # 9. Randomly sample up to 10,000 reviews.
     if len(df) > 10000:
         df = df.sample(n=10000, random_state=42)
 
-    # 8. Reset index
+    # 10. Reset index while preserving alignment for topics and sentiment.
     df = df.reset_index(drop=True)
 
-    cleaning_stats = {
-        "original_reviews": original_count,
-        "after_missing_removal": after_missing_removal,
-        "after_duplicate_removal": after_duplicates,
-        "final_reviews": len(df)
-    }
+    cleaning_stats["final_reviews"] = len(df)
 
     return {
         "reviews": df,

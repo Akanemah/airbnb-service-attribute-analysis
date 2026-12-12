@@ -46,7 +46,10 @@ class ClaudeLLMProvider(LLMProvider):
             messages=messages
         )
         self._log_usage(response)
-        return response.content[0].text
+        text_blocks = [block.text for block in response.content if block.type == "text"]
+        if not text_blocks:
+            raise ValueError(f"Claude returned no text content (stop_reason={response.stop_reason}).")
+        return "\n".join(text_blocks)
 
     def _log_usage(self, response):
         logger.debug("%s: %d input tokens, %d output tokens, stop: %s", self.model,

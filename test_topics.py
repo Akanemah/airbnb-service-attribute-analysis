@@ -1,4 +1,4 @@
-from airbnb_tools import prepare_reviews, model_topics
+from tools import prepare_reviews, model_topics
 
 # 1. Prepare the Airbnb reviews
 result = prepare_reviews("data/reviews.csv")

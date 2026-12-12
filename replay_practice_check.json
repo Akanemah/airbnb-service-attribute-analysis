@@ -1,0 +1,43 @@
+{
+  "meta": "attribute.py\n7 agents \u00b7 14 slots\n122 events\nLLM stubbed\ngoal reached",
+  "counter": "122 / 122 \u00b7 pass 1",
+  "agents": [
+    {
+      "name": "DataPreparation",
+      "state": "done",
+      "runs": "ToolAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "TopicModeling",
+      "state": "done",
+      "runs": "ToolAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "AttributeLabeler",
+      "state": "done",
+      "runs": "TaskAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "ThemeScreening",
+      "state": "done",
+      "runs": "TaskAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "SentimentClassifier",
+      "state": "done",
+      "runs": "ToolAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "SentimentByAttribute",
+      "state": "done",
+      "runs": "ToolAgent \u00b7 ran 1\u00d7"
+    },
+    {
+      "name": "HostReport",
+      "state": "done",
+      "runs": "TaskAgent \u00b7 ran 1\u00d7"
+    }
+  ],
+  "javascript_errors": [],
+  "check": "PASS: loaded trace_test.json through the file input and replayed all seven agents to the last event."
+}

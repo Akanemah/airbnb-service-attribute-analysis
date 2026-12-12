@@ -1,0 +1,32 @@
+{
+  "counts": [
+    4,
+    6,
+    8,
+    10,
+    12,
+    15,
+    18
+  ],
+  "total_topics": 73,
+  "top_terms": 730,
+  "stopword_count": 448,
+  "name_candidate_count": 109,
+  "protected_service_words": [
+    "ac",
+    "bbq",
+    "netflix",
+    "tv",
+    "wifi"
+  ],
+  "target_tokens_in_v1_top_terms": 224,
+  "target_tokens_in_new_top_terms": 0,
+  "elapsed_seconds": 284.06,
+  "models": {
+    "CLAUDE_HAIKU": "claude-haiku-4-5-20251001",
+    "CLAUDE_SONNET": "claude-sonnet-5-5"
+  },
+  "real_chain_run_in_this_task": false,
+  "claude_api_calls_in_this_task": 0,
+  "previous_experiments_preserved": "topic_experiments_v1.md"
+}

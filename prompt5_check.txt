@@ -1,0 +1,130 @@
+Traceback (most recent call last):
+  File "C:\Users\virae\Downloads\5301AProject\Assign03_CustomerVoiceAnalysis_Airbnb\airbnb-service-attribute-analysis\agora_recorder.py", line 283, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\virae\Downloads\5301AProject\Assign03_CustomerVoiceAnalysis_Airbnb\airbnb-service-attribute-analysis\agora_recorder.py", line 270, in main
+    rec.install()
+    ~~~~~~~~~~~^^
+  File "C:\Users\virae\Downloads\5301AProject\Assign03_CustomerVoiceAnalysis_Airbnb\airbnb-service-attribute-analysis\agora_recorder.py", line 74, in install
+    import agora.agent as A
+ModuleNotFoundError: No module named 'agora.agent'
+
+--- Retry after bundled Agora import-path fix ---
+INFO agora: Iteration 1: running DataPreparation
+[1/7] DataPreparation running...
+INFO agora: DataPreparation executed
+[1/7] DataPreparation finished in 33.18s
+  original_reviews: 10156
+  after_missing_removal: 10156
+  after_html_cleanup: 10156
+  after_duplicate_removal: 10098
+  after_short_removal: 9693
+  after_language_filter: 9006
+  after_template_removal: 9006
+  final_reviews: 9006
+INFO agora: DataPreparation took 33.2s
+INFO agora: Iteration 1: running TopicModeling
+Agent DataPreparation executed
+[2/7] TopicModeling running...
+INFO agora: TopicModeling executed
+[2/7] TopicModeling finished in 34.77s
+  theta shape: (9006, 15)
+  Topic 0: great, apartment, location, building, room
+  Topic 1: apartment, place, stay, walk, toronto
+  Topic 2: stay, hosts, amy, graeme, friendly
+  Topic 3: room, graeme, place, amy, nice
+  Topic 4: house, really, stay, good, enjoyed
+  Topic 5: time, home, toronto, place, stay
+  Topic 6: great, place, recommend, location, stay
+  Topic 7: lucille, beautiful, alan, lake, view
+  Topic 8: easy, julie, stay, access, hugh
+  Topic 9: good, stay, apartment, home, like
+  Topic 10: great, place, location, stay, host
+  Topic 11: stay, home, toronto, place, fantastic
+  Topic 12: place, great, time, amazing, check
+  Topic 13: kitchen, parking, space, stay, bathroom
+  Topic 14: amazing, host, location, robert, stay
+INFO agora: TopicModeling took 34.8s
+INFO agora: Iteration 1: running AttributeLabeler
+Agent TopicModeling executed
+[3/7] AttributeLabeler running...
+INFO agora: AttributeLabeler executed
+[3/7] AttributeLabeler finished in 0.00s
+  Topic 0: Practice attribute 0
+  Topic 1: Practice attribute 1
+  Topic 2: Practice attribute 2
+  Topic 3: Practice attribute 3
+  Topic 4: Practice attribute 4
+  Topic 5: Practice attribute 5
+  Topic 6: Practice attribute 6
+  Topic 7: Practice attribute 7
+  Topic 8: Practice attribute 8
+  Topic 9: Practice attribute 9
+  Topic 10: Practice attribute 10
+  Topic 11: Practice attribute 11
+  Topic 12: Practice attribute 12
+  Topic 13: Practice attribute 13
+  Topic 14: Practice attribute 14
+INFO agora: AttributeLabeler took 0.0s
+INFO agora: Iteration 1: running ThemeScreening
+Agent AttributeLabeler executed
+[4/7] ThemeScreening running...
+INFO agora: ThemeScreening executed
+[4/7] ThemeScreening finished in 0.00s
+  Kept 0: Practice attribute 0
+  Kept 1: Practice attribute 1
+  Kept 2: Practice attribute 2
+  Kept 3: Practice attribute 3
+  Kept 4: Practice attribute 4
+  Kept 5: Practice attribute 5
+  Kept 6: Practice attribute 6
+  Kept 7: Practice attribute 7
+  Kept 8: Practice attribute 8
+  Kept 9: Practice attribute 9
+  Kept 10: Practice attribute 10
+  Kept 11: Practice attribute 11
+  Kept 12: Practice attribute 12
+  Kept 13: Practice attribute 13
+  Kept 14: Practice attribute 14
+INFO agora: ThemeScreening took 0.0s
+INFO agora: Iteration 1: running SentimentClassifier
+Agent ThemeScreening executed
+[5/7] SentimentClassifier running...
+INFO agora: SentimentClassifier executed
+[5/7] SentimentClassifier finished in 4.06s
+  Scores: 9006
+  Mean: 0.8820932489451477; positive (>= 0.05): 98.62%; negative (<= -0.05): 0.73%
+INFO agora: SentimentClassifier took 4.1s
+INFO agora: Iteration 1: running SentimentByAttribute
+Agent SentimentClassifier executed
+[6/7] SentimentByAttribute running...
+INFO agora: SentimentByAttribute executed
+[6/7] SentimentByAttribute finished in 0.02s
+  Overall sentiment: 0.8820932489451477
+  Topic 0 (Practice attribute 0): sentiment=0.8352617914851209, share=0.053952118250418936, gap=-0.046831457460026815
+  Topic 13 (Practice attribute 13): sentiment=0.8421837920146596, share=0.03984943993511513, gap=-0.039909456930488085
+  Topic 1 (Practice attribute 1): sentiment=0.8576978608979312, share=0.07593093904260978, gap=-0.024395388047216526
+  Topic 9 (Practice attribute 9): sentiment=0.8661496388649464, share=0.049090869368948395, gap=-0.015943610080201287
+  Topic 10 (Practice attribute 10): sentiment=0.8765486651567107, share=0.14729731456687822, gap=-0.00554458378843703
+  Topic 14 (Practice attribute 14): sentiment=0.8773956818299777, share=0.049492485005069954, gap=-0.004697567115169998
+  Topic 4 (Practice attribute 4): sentiment=0.8774898940817413, share=0.06524439258342228, gap=-0.004603354863406461
+  Topic 3 (Practice attribute 3): sentiment=0.885689616967584, share=0.08012585543487973, gap=0.003596368022436236
+  Topic 11 (Practice attribute 11): sentiment=0.889065574371193, share=0.07307558774353057, gap=0.006972325426045312
+  Topic 8 (Practice attribute 8): sentiment=0.8898385901892139, share=0.03706127795159663, gap=0.007745341244066117
+  Topic 12 (Practice attribute 12): sentiment=0.8913155541147493, share=0.06482319177653412, gap=0.009222305169601541
+  Topic 5 (Practice attribute 5): sentiment=0.8972786065074122, share=0.06420860610274987, gap=0.015185357562264468
+  Topic 2 (Practice attribute 2): sentiment=0.9002971624870362, share=0.06371688141826558, gap=0.01820391354188844
+  Topic 6 (Practice attribute 6): sentiment=0.9093609639443041, share=0.09557438934922792, gap=0.027267714999156367
+  Topic 7 (Practice attribute 7): sentiment=0.9234687828394268, share=0.040556651470752894, gap=0.04137553389427906
+INFO agora: SentimentByAttribute took 0.0s
+INFO agora: Iteration 1: running HostReport
+Agent SentimentByAttribute executed
+[7/7] HostReport running...
+INFO agora: HostReport executed
+[7/7] HostReport finished in 0.00s
+  This is a practice recording with synthetic labels and a fake host report.
+INFO agora: HostReport took 0.0s
+Agent HostReport executed
+Topic coverage check passed for 15 topics.
+Report saved to: C:\Users\virae\Downloads\5301AProject\Assign03_CustomerVoiceAnalysis_Airbnb\airbnb-service-attribute-analysis\report.md
+Recorded 122 events -> trace_test.json (ok)

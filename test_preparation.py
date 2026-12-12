@@ -1,5 +1,5 @@
 
-from airbnb_tools import prepare_reviews
+from tools import prepare_reviews
 
 # Load and clean the Airbnb dataset
 result = prepare_reviews("data/reviews.csv")

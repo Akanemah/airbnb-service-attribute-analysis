@@ -1,0 +1,75 @@
+diff --git a/attribute.py b/attribute.py
+--- a/attribute.py
++++ b/attribute.py
+@@ -15,9 +15,10 @@
+ if (BASE_DIR / "agora" / "agora" / "__init__.py").is_file():
+     sys.path.insert(0, str(BASE_DIR / "agora"))
+ 
+-from agora.agent import Blackboard, Controller
++from agora.agent import AgentError, Blackboard, Controller
+ from agora.llm import ClaudeLLMProvider
+-from agora.logs import configure_logging
++from agora.logs import configure_logging, trace
++from agora.roles import TaskAgent, check_and_write_outputs
+ from agora.specs import load_agent
+ from agora.tools import tool
+ import tools
+@@ -83,6 +84,47 @@
+             "sentiment_gap": sentiment - overall if sentiment is not None else None,
+         }
+     return {"attribute_sentiments": results, "overall_sentiment": overall}
++
++
++class ValidatedScreeningAgent(TaskAgent):
++    """Publish screening decisions only after they partition the input topic IDs."""
++
++    def execute(self, blackboard, user_input=None):
++        inputs = {slot: blackboard.get(slot) for slot in self.in_slots}
++        messages = [{"role": "user", "content": self.prompt.format(**inputs)}]
++        expected = {str(topic_id) for topic_id in inputs["topic_words"]}
++        for attempt in range(3):
++            response = self.llm_provider.complete(messages)
++            result = self.parser.parse(response)
++            if not result["json"]:
++                raise AgentError(f"{self.name}: expected a ```json block in the response")
++            outputs = result["json"][0]
++            if not isinstance(outputs, dict):
++                raise AgentError(f"{self.name}: expected a dict of outputs")
++            kept = outputs.get("service_attributes")
++            rejected = outputs.get("rejected_topics")
++            if not isinstance(kept, dict) or not isinstance(rejected, dict):
++                raise AgentError(
++                    f"{self.name}: service_attributes and rejected_topics must be objects")
++            kept_ids = {str(topic_id) for topic_id in kept}
++            rejected_ids = {str(topic_id) for topic_id in rejected}
++            overlap = sorted(kept_ids & rejected_ids)
++            missing = sorted(expected - (kept_ids | rejected_ids))
++            unexpected = sorted((kept_ids | rejected_ids) - expected)
++            if not overlap and not missing and not unexpected:
++                check_and_write_outputs(self.name, blackboard, outputs, self.out_slots)
++                trace(self.name, inputs, outputs)
++                return
++            details = (f"overlapping IDs {overlap}; missing IDs {missing}; "
++                       f"unexpected IDs {unexpected}")
++            if attempt == 2:
++                raise AgentError(
++                    f"{self.name}: invalid topic coverage after 3 attempts: {details}")
++            correction = (f"Correct {details}; return every supplied topic ID in exactly "
++                          "one of service_attributes or rejected_topics and add no IDs.")
++            print(f"{self.name} retry {attempt + 1}/2: {correction}", flush=True)
++            messages.extend([{"role": "assistant", "content": response},
++                             {"role": "user", "content": correction}])
+ 
+ 
+ def _add_progress(agent, number):
+@@ -184,6 +226,10 @@
+         ("host_report.yaml", llm_complex()),
+     ], 1):
+         agent = load_agent(BASE_DIR / "agents" / filename, provider)
++        if filename == "theme_screening.yaml":
++            agent = ValidatedScreeningAgent(
++                name=agent.name, llm_provider=agent.llm_provider,
++                in_slots=agent.in_slots, out_slots=agent.out_slots, prompt=agent.prompt)
+         if filename == "host_report.yaml":
+             # Agora supplies only input slots referenced by prompt placeholders.
+             agent.prompt += (

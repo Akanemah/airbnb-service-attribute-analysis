@@ -1,0 +1,793 @@
+diff --git a/agents/data_preparation.yaml b/agents/data_preparation.yaml
+index b2c3cc1..6ca7df9 100644
+--- a/agents/data_preparation.yaml
++++ b/agents/data_preparation.yaml
+@@ -1,5 +1,12 @@
+ role: DataPreparation
+-description: Cleans Airbnb reviews (missing and duplicate reviews, very short reviews, reviews in languages other than English, and templated messages such as “The host canceled this reservation … days before arrival.” , text normalization, and unsuitable records.)
++description: >
++  Cleans Airbnb reviews in order: removes missing or blank comments; replaces
++  HTML tags with spaces, collapses whitespace and removes newly blank comments;
++  removes duplicates by comments only; removes reviews with fewer than five
++  words; retains English reviews using langid; removes automated messages
++  containing "The host canceled this reservation" or "This is an automated
++  posting" case-insensitively; samples at most 10,000 reviews with seed 42;
++  and resets the index. Returns counts after each filtering step and sampling.
+ in_slots: [corpus_file]
+ out_slots: [reviews, cleaning_stats]
+-tool: prepare_reviews
+\ No newline at end of file
++tool: prepare_reviews
+diff --git a/agora_recorder.py b/agora_recorder.py
+index 778501b..d644d5c 100644
+--- a/agora_recorder.py
++++ b/agora_recorder.py
+@@ -24,6 +24,7 @@ inside that agent returns the canned text instead of calling the API (no key nee
+ import argparse
+ import json
+ import os
++from pathlib import Path
+ import runpy
+ import sys
+ import time
+@@ -247,7 +248,7 @@ class Recorder:
+             "source": source,
+             "events": self.events,
+         }
+-        with open(path, "w", encoding="utf-8") as f:
++        with open(path, "x", encoding="utf-8") as f:
+             json.dump(trace, f, indent=1, ensure_ascii=False)
+ 
+ 
+@@ -258,6 +259,9 @@ def main():
+     ap.add_argument("--stub-llm", help="JSON file {agent_name: canned response}")
+     args = ap.parse_args()
+ 
++    if Path(args.out).exists():
++        raise FileExistsError(f"Preserving existing trace; ask before replacing it: {args.out}")
++
+     stub = None
+     if args.stub_llm:
+         with open(args.stub_llm, encoding="utf-8") as f:
+@@ -267,6 +271,10 @@ def main():
+ 
+     rec = Recorder(stub)
+     sys.path.insert(0, os.path.dirname(os.path.abspath(args.script)))
++    # Install patches before running the target, including from a source checkout.
++    framework_root = Path(__file__).resolve().parent / "agora"
++    if (framework_root / "agora" / "__init__.py").is_file():
++        sys.path.insert(0, str(framework_root))
+     rec.install()
+     status = "ok"
+     try:
+diff --git a/attribute.py b/attribute.py
+index 54cc7c4..b0a2646 100644
+--- a/attribute.py
++++ b/attribute.py
+@@ -1,8 +1,11 @@
+ ﻿"""Discover Airbnb service attributes and report associated review sentiment."""
+ 
+ import logging
++from collections import Counter
++from functools import wraps
+ from pathlib import Path
+ import sys
++import time
+ 
+ import numpy as np
+ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+@@ -82,6 +85,80 @@ def calculate_attribute_sentiment(sentiments, theta, service_attributes):
+     return {"attribute_sentiments": results, "overall_sentiment": overall}
+ 
+ 
++def _add_progress(agent, number):
++    """Wrap execution without changing the controller or reading other agents' outputs."""
++    execute = agent.execute
++
++    @wraps(execute)
++    def execute_with_progress(blackboard, user_input=None):
++        print(f"[{number}/7] {agent.name} running...", flush=True)
++        started = time.perf_counter()
++        try:
++            result = execute(blackboard, user_input=user_input)
++        except Exception:
++            print(f"[{number}/7] {agent.name} failed after "
++                  f"{time.perf_counter() - started:.2f}s", flush=True)
++            raise
++        print(f"[{number}/7] {agent.name} finished in "
++              f"{time.perf_counter() - started:.2f}s", flush=True)
++        outputs = {slot: blackboard.get(slot) for slot in agent.out_slots}
++        if agent.name == "DataPreparation":
++            for step, count in outputs["cleaning_stats"].items():
++                print(f"  {step}: {count}", flush=True)
++        elif agent.name == "TopicModeling":
++            print(f"  theta shape: {outputs['theta'].shape}", flush=True)
++            for topic_id, words in outputs["topic_words"].items():
++                print(f"  Topic {topic_id}: {', '.join(words[:5])}", flush=True)
++        elif agent.name == "AttributeLabeler":
++            for topic_id, label in outputs["attributes"].items():
++                print(f"  Topic {topic_id}: {label}", flush=True)
++        elif agent.name == "ThemeScreening":
++            for topic_id, label in outputs["service_attributes"].items():
++                print(f"  Kept {topic_id}: {label}", flush=True)
++            for topic_id, reason in outputs["rejected_topics"].items():
++                print(f"  Rejected {topic_id}: {reason}", flush=True)
++        elif agent.name == "SentimentClassifier":
++            scores = np.asarray(outputs["sentiments"], dtype=float)
++            print(f"  Scores: {scores.size}", flush=True)
++            if scores.size:
++                print(f"  Mean: {scores.mean()}; positive (>= 0.05): "
++                      f"{100 * np.mean(scores >= 0.05):.2f}%; negative (<= -0.05): "
++                      f"{100 * np.mean(scores <= -0.05):.2f}%", flush=True)
++        elif agent.name == "SentimentByAttribute":
++            print(f"  Overall sentiment: {outputs['overall_sentiment']}", flush=True)
++            rows = sorted(outputs["attribute_sentiments"].items(),
++                          key=lambda item: (item[1]["sentiment_gap"] is None,
++                                            item[1]["sentiment_gap"] or 0))
++            for topic_id, row in rows:
++                print(f"  Topic {topic_id} ({row['attribute']}): "
++                      f"sentiment={row['sentiment']}, share={row['share']}, "
++                      f"gap={row['sentiment_gap']}", flush=True)
++        elif agent.name == "HostReport":
++            for item in outputs["insights"]:
++                print(f"  {item['insight']}", flush=True)
++        return result
++
++    agent.execute = execute_with_progress
++
++
++def warn_topic_coverage(blackboard):
++    """Warn if screening omits, duplicates, or invents topic IDs."""
++    expected = {str(topic_id) for topic_id in blackboard.get("topic_words", {})}
++    kept = blackboard.get("service_attributes", {})
++    rejected = blackboard.get("rejected_topics", {})
++    counts = Counter(str(topic_id) for topic_id in list(kept) + list(rejected))
++    missing = expected - counts.keys()
++    unexpected = counts.keys() - expected
++    duplicates = {topic_id for topic_id, count in counts.items() if count != 1}
++    if missing or unexpected or duplicates:
++        print("WARNING: screening must cover every topic ID exactly once. "
++              f"Missing: {sorted(missing)}; unexpected: {sorted(unexpected)}; "
++              f"duplicates: {sorted(duplicates)}", flush=True)
++        return False
++    print(f"Topic coverage check passed for {len(expected)} topics.", flush=True)
++    return True
++
++
+ def build_team(corpus_file=None, num_topics=15, stopwords=None):
+     """Load the seven agent specifications in dependency order."""
+     if isinstance(num_topics, bool) or not isinstance(num_topics, int) or num_topics < 1:
+@@ -97,7 +174,7 @@ def build_team(corpus_file=None, num_topics=15, stopwords=None):
+         "stopwords": sorted(ENGLISH_STOP_WORDS) if stopwords is None else list(stopwords),
+     })
+     controller = Controller(blackboard, "insights")
+-    for filename, provider in [
++    for number, (filename, provider) in enumerate([
+         ("data_preparation.yaml", None),
+         ("topic_modeling.yaml", None),
+         ("theme_labeler.yaml", llm_lightweight()),
+@@ -105,7 +182,7 @@ def build_team(corpus_file=None, num_topics=15, stopwords=None):
+         ("sentiment_classifier.yaml", None),
+         ("sentiment_by_attribute.yaml", None),
+         ("host_report.yaml", llm_complex()),
+-    ]:
++    ], 1):
+         agent = load_agent(BASE_DIR / "agents" / filename, provider)
+         if filename == "host_report.yaml":
+             # Agora supplies only input slots referenced by prompt placeholders.
+@@ -114,6 +191,7 @@ def build_team(corpus_file=None, num_topics=15, stopwords=None):
+                 "Attribute sentiments: {attribute_sentiments}\n"
+                 "Overall sentiment: {overall_sentiment}\n"
+             )
++        _add_progress(agent, number)
+         controller.add_agent(agent)
+     return blackboard, controller
+ 
+@@ -124,7 +202,7 @@ def save_report(blackboard, output_file=None):
+     if insights is None:
+         raise RuntimeError("The agent workflow did not produce insights.")
+     output_path = Path(output_file) if output_file else BASE_DIR / "report.md"
+-    with output_path.open("w", encoding="utf-8") as report:
++    with output_path.open("x", encoding="utf-8") as report:
+         report.write("# Airbnb host insights\n\n")
+         for i, item in enumerate(insights, 1):
+             report.write(f"{i}. {item['insight']}\n")
+@@ -135,10 +213,11 @@ def save_report(blackboard, output_file=None):
+         report.write(f"Topic count: {blackboard.get('num_topics')}. "
+                      "This is a starting configuration, not an experimentally validated optimum.\n\n")
+         report.write(f"Stop words: {', '.join(blackboard.get('stopwords', []))}\n\n")
+-        report.write("Cleaning uses tools.prepare_reviews: missing/blank comments, exact duplicate "
+-                     "rows, whitespace normalization, and sampling up to 10,000 reviews (seed 42). "
+-                     "It does not implement the YAML description's language, short-review, "
+-                     "or template exclusions.\n\n")
++        report.write("Cleaning uses tools.prepare_reviews in order: missing/blank comments; "
++                     "HTML tag removal and whitespace normalization; duplicate comments; "
++                     "reviews with fewer than five words; non-English reviews detected by langid; "
++                     "automated cancellation/posting messages; sampling up to 10,000 reviews "
++                     "(seed 42); and index reset. Counts follow each filtering step.\n\n")
+         for step, count in blackboard.get("cleaning_stats", {}).items():
+             report.write(f"- {step}: {count}\n")
+         report.write(f"\nOverall VADER compound sentiment: {blackboard.get('overall_sentiment')}\n\n")
+@@ -163,10 +242,14 @@ def save_report(blackboard, output_file=None):
+ 
+ if __name__ == "__main__":
+     log_dir = BASE_DIR / "logs"
+-    log_dir.mkdir(exist_ok=True)
+     trace_file = log_dir / "trace.jsonl"
+-    trace_file.unlink(missing_ok=True)
++    existing = [path for path in (BASE_DIR / "report.md", trace_file) if path.exists()]
++    if existing:
++        raise FileExistsError("Preserving existing outputs; ask before replacing them: "
++                              + ", ".join(str(path) for path in existing))
++    log_dir.mkdir(exist_ok=True)
+     configure_logging(logging.INFO, trace_file=str(trace_file))
+     blackboard, controller = build_team()
+     controller.run()
++    warn_topic_coverage(blackboard)
+     print("Report saved to:", save_report(blackboard))
+diff --git a/tools.py b/tools.py
+index 4ba86a2..93c5d90 100644
+--- a/tools.py
++++ b/tools.py
+@@ -1,6 +1,7 @@
+ 
+ import pandas as pd
+ import re
++import langid
+ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+ from sklearn.feature_extraction.text import CountVectorizer
+ from sklearn.decomposition import LatentDirichletAllocation
+@@ -19,45 +20,52 @@ def prepare_reviews(corpus_file):
+     # 1. Load the dataset
+     df = pd.read_csv(corpus_file)
+ 
+-    original_count = len(df)
++    cleaning_stats = {"original_reviews": len(df)}
+ 
+     # 2. Check that the comments column exists
+     if "comments" not in df.columns:
+         raise ValueError("The dataset must contain a 'comments' column.")
+ 
+     # 3. Remove reviews with missing or blank comments
+-    df = df.dropna(subset=["comments"])
++    df = df.dropna(subset=["comments"]).copy()
+     df["comments"] = df["comments"].astype(str).str.strip()
+     df = df[df["comments"] != ""]
+ 
+-    after_missing_removal = len(df)
++    cleaning_stats["after_missing_removal"] = len(df)
+ 
+-    # 4. Remove exact duplicate rows
+-    df = df.drop_duplicates()
+-
+-    after_duplicates = len(df)
+-
+-    # 5. Clean whitespace and line breaks
++    # 4. Replace HTML tags with spaces, normalize whitespace, and drop blanks.
+     df["comments"] = df["comments"].apply(
+-        lambda text: re.sub(r"\s+", " ", text).strip()
++        lambda text: re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text)).strip()
+     )
++    df = df[df["comments"] != ""].copy()
++    cleaning_stats["after_html_cleanup"] = len(df)
+ 
+-    # 6. Remove any reviews that became blank
+-    df = df[df["comments"] != ""]
++    # 5. Compare normalized comment text, regardless of other row metadata.
++    df = df.drop_duplicates(subset=["comments"]).copy()
++    cleaning_stats["after_duplicate_removal"] = len(df)
++
++    # 6. Retain reviews with at least five whitespace-separated words.
++    df = df[df["comments"].str.split().str.len() >= 5].copy()
++    cleaning_stats["after_short_removal"] = len(df)
+ 
+-    # 7. Randomly sample up to 10,000 reviews
++    # 7. Classify before sampling so all eligible rows receive the same filters.
++    languages = df["comments"].map(lambda text: langid.classify(text)[0])
++    df = df[languages == "en"].copy()
++    cleaning_stats["after_language_filter"] = len(df)
++
++    # 8. Remove automated messages case-insensitively.
++    templates = r"The host canceled this reservation|This is an automated posting"
++    df = df[~df["comments"].str.contains(templates, case=False, regex=True)].copy()
++    cleaning_stats["after_template_removal"] = len(df)
++
++    # 9. Randomly sample up to 10,000 reviews.
+     if len(df) > 10000:
+         df = df.sample(n=10000, random_state=42)
+ 
+-    # 8. Reset index
++    # 10. Reset index while preserving alignment for topics and sentiment.
+     df = df.reset_index(drop=True)
+ 
+-    cleaning_stats = {
+-        "original_reviews": original_count,
+-        "after_missing_removal": after_missing_removal,
+-        "after_duplicate_removal": after_duplicates,
+-        "final_reviews": len(df)
+-    }
++    cleaning_stats["final_reviews"] = len(df)
+ 
+     return {
+         "reviews": df,
+diff --git a/experiment_topics.py b/experiment_topics.py
+new file mode 100644
+--- /dev/null
++++ b/experiment_topics.py
+@@ -0,0 +1,89 @@
++"""Append missing LDA topic-count experiments without making LLM calls."""
++
++import hashlib
++import inspect
++import json
++from pathlib import Path
++import re
++import time
++
++import sklearn
++from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
++
++import tools
++
++
++def main():
++    base = Path(__file__).resolve().parent
++    # The user selected the current reviews.csv instead of restoring reviewsFull.csv.
++    corpus = base / "data" / "reviews.csv"
++    output = base / "topic_experiments.md"
++    counts = [4, 6, 8, 10, 12, 15, 18]
++    stopwords = sorted(set(ENGLISH_STOP_WORDS) | {"airbnb", "stay", "stayed"})
++    settings = {
++        "corpus": str(corpus),
++        "corpus_sha256": hashlib.sha256(corpus.read_bytes()).hexdigest(),
++        "prepare_reviews_sha256": hashlib.sha256(
++            inspect.getsource(tools.prepare_reviews).encode("utf-8")).hexdigest(),
++        "model_topics_sha256": hashlib.sha256(
++            inspect.getsource(tools.model_topics).encode("utf-8")).hexdigest(),
++        "sklearn_version": sklearn.__version__,
++        "stopwords": stopwords,
++        "vectorizer": {"max_df": 0.95, "min_df": 5, "max_features": 5000,
++                       "ngram_range": [1, 2]},
++        "lda": {"random_state": 42, "learning_method": "batch", "max_iter": 10},
++        "sample_seed": 42,
++    }
++    fingerprint = hashlib.sha256(
++        json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
++    marker = f"<!-- configuration-sha256: {fingerprint} -->"
++    existing = output.read_text(encoding="utf-8") if output.exists() else ""
++    if output.exists() and marker not in existing:
++        raise RuntimeError(
++            "Existing topic_experiments.md has different or unknown provenance; "
++            "refusing to overwrite it. Ask the user how to preserve it before rerunning.")
++    completed = {int(value) for value in re.findall(r"^## (\d+) topics$", existing, re.M)}
++    missing = [count for count in counts if count not in completed]
++    if not missing:
++        print("ALREADY DONE: current configuration covers", counts, flush=True)
++        return
++    start = time.perf_counter()
++    print("Preparing reviews once:", corpus, flush=True)
++    prepared = tools.prepare_reviews(str(corpus))
++    reviews = prepared["reviews"]
++    print("Cleaning counts:", prepared["cleaning_stats"], flush=True)
++    if not output.exists():
++        with output.open("x", encoding="utf-8") as report:
++            report.write("# Topic count experiments\n\n" + marker + "\n\n")
++            report.write("No LLM calls. Source: current data/reviews.csv, selected by the user. "
++                         "All counts use the same cleaned reviews, vocabulary settings and seeds. "
++                         "Top words alone do not establish an optimal count.\n\n")
++            report.write("## Reproducibility\n\n```json\n" +
++                         json.dumps(settings, indent=2) + "\n```\n\n")
++            report.write("## Cleaning counts\n\n")
++            for step, value in prepared["cleaning_stats"].items():
++                report.write(f"- {step}: {value}\n")
++            report.write("\n## Branching status\n\nThe Week 8 script exists at "
++                         "../../W08/topic-branching/topic_branching.py. It has not been "
++                         "adapted or run on this cleaned Airbnb corpus during these experiments. "
++                         "Its existing caches and plot are not evidence for these results.\n\n")
++    for count in missing:
++        started = time.perf_counter()
++        print(f"Fitting {count} topics...", flush=True)
++        result = tools.model_topics(reviews, count, stopwords)
++        elapsed = time.perf_counter() - started
++        with output.open("a", encoding="utf-8") as report:
++            report.write(f"## {count} topics\n\n")
++            report.write(f"Reviews: {len(reviews)}; theta shape: {result['theta'].shape}; "
++                         f"fit time: {elapsed:.2f} seconds.\n\n")
++            for topic_id, words in result["topic_words"].items():
++                report.write(f"- Topic {topic_id}: {', '.join(words)}\n")
++            report.write("\n")
++        completed.add(count)
++        print(f"Saved {count} topics in {elapsed:.2f} seconds.", flush=True)
++    print(f"Total elapsed: {time.perf_counter() - start:.2f} seconds.", flush=True)
++    print("Counts in file:", sorted(completed), flush=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/stub_responses.json b/stub_responses.json
+new file mode 100644
+--- /dev/null
++++ b/stub_responses.json
+@@ -0,0 +1,5 @@
++{
++  "AttributeLabeler": "```json\n{\n  \"attributes\": {\n    \"0\": \"Practice attribute 0\",\n    \"1\": \"Practice attribute 1\",\n    \"2\": \"Practice attribute 2\",\n    \"3\": \"Practice attribute 3\",\n    \"4\": \"Practice attribute 4\",\n    \"5\": \"Practice attribute 5\",\n    \"6\": \"Practice attribute 6\",\n    \"7\": \"Practice attribute 7\",\n    \"8\": \"Practice attribute 8\",\n    \"9\": \"Practice attribute 9\",\n    \"10\": \"Practice attribute 10\",\n    \"11\": \"Practice attribute 11\",\n    \"12\": \"Practice attribute 12\",\n    \"13\": \"Practice attribute 13\",\n    \"14\": \"Practice attribute 14\"\n  }\n}\n```",
++  "ThemeScreening": "```json\n{\n  \"service_attributes\": {\n    \"0\": \"Practice attribute 0\",\n    \"1\": \"Practice attribute 1\",\n    \"2\": \"Practice attribute 2\",\n    \"3\": \"Practice attribute 3\",\n    \"4\": \"Practice attribute 4\",\n    \"5\": \"Practice attribute 5\",\n    \"6\": \"Practice attribute 6\",\n    \"7\": \"Practice attribute 7\",\n    \"8\": \"Practice attribute 8\",\n    \"9\": \"Practice attribute 9\",\n    \"10\": \"Practice attribute 10\",\n    \"11\": \"Practice attribute 11\",\n    \"12\": \"Practice attribute 12\",\n    \"13\": \"Practice attribute 13\",\n    \"14\": \"Practice attribute 14\"\n  },\n  \"rejected_topics\": {}\n}\n```",
++  "HostReport": "```json\n{\n  \"insights\": [\n    {\n      \"insight\": \"This is a practice recording with synthetic labels and a fake host report.\",\n      \"evidence\": \"No guest finding is asserted: this canned reply tests the recorder only and cannot support three distinct analytical findings.\",\n      \"implication\": \"Generate and verify a real report before using the analysis for host decisions.\"\n    }\n  ]\n}\n```"
++}
+diff --git a/attribute.py b/attribute.py
+--- a/attribute.py
++++ b/attribute.py
+@@ -23,7 +23,7 @@
+ import tools
+ 
+ CLAUDE_HAIKU = "claude-haiku-4-5-20251001"
+-CLAUDE_SONNET = "claude-sonnet-4-5-20250929"
++CLAUDE_SONNET = "claude-sonnet-5-5"
+ 
+ # The functions in tools.py are not decorated for Agora registration.
+ tool(tools.prepare_reviews)
+
+diff --git a/agora/agora/llm.py b/agora/agora/llm.py
+index e01b9ab..7c12a12 100644
+--- a/agora/agora/llm.py
++++ b/agora/agora/llm.py
+@@ -46,7 +46,10 @@ class ClaudeLLMProvider(LLMProvider):
+             messages=messages
+         )
+         self._log_usage(response)
+-        return response.content[0].text
++        text_blocks = [block.text for block in response.content if block.type == "text"]
++        if not text_blocks:
++            raise ValueError(f"Claude returned no text content (stop_reason={response.stop_reason}).")
++        return "\n".join(text_blocks)
+ 
+     def _log_usage(self, response):
+         logger.debug("%s: %d input tokens, %d output tokens, stop: %s", self.model,
+@@ -170,4 +173,4 @@ class ResultParser:
+         return {
+             "json": json_objects,
+             "python": python_objects
+-        }
+\ No newline at end of file
++        }
+diff --git a/agora/tests/test_claude_content.py b/agora/tests/test_claude_content.py
+new file mode 100644
+--- /dev/null
++++ b/agora/tests/test_claude_content.py
+@@ -0,0 +1,43 @@
++"""Offline regression checks for Claude responses containing non-text blocks."""
++
++from pathlib import Path
++import sys
++from types import SimpleNamespace
++import unittest
++from unittest.mock import patch
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from agora.llm import ClaudeLLMProvider
++
++
++class ClaudeContentTests(unittest.TestCase):
++    def complete(self, blocks, stop_reason="end_turn"):
++        response = SimpleNamespace(
++            content=blocks, stop_reason=stop_reason,
++            usage=SimpleNamespace(input_tokens=1, output_tokens=1))
++        with patch("agora.llm.anthropic.Anthropic") as client:
++            client.return_value.messages.create.return_value = response
++            provider = ClaudeLLMProvider()
++            return provider.complete([{"role": "user", "content": "Synthetic test"}])
++
++    def test_text_only_is_preserved(self):
++        text = '```json\n{"insights": []}\n```'
++        self.assertEqual(self.complete([SimpleNamespace(type="text", text=text)]), text)
++
++    def test_thinking_and_other_blocks_are_excluded(self):
++        blocks = [SimpleNamespace(type="thinking", thinking="Synthetic hidden content"),
++                  SimpleNamespace(type="text", text="First visible block"),
++                  SimpleNamespace(type="redacted_thinking", data="Synthetic opaque data"),
++                  SimpleNamespace(type="text", text="Second visible block")]
++        self.assertEqual(self.complete(blocks), "First visible block\nSecond visible block")
++
++    def test_absent_text_is_an_explicit_error(self):
++        for blocks in ([], [SimpleNamespace(type="thinking", thinking="Synthetic")]):
++            with self.subTest(blocks=len(blocks)):
++                with self.assertRaisesRegex(
++                        ValueError, r"Claude returned no text content \(stop_reason=max_tokens\)"):
++                    self.complete(blocks, stop_reason="max_tokens")
++
++
++if __name__ == "__main__":
++    unittest.main()
+
+diff --git a/attribute.py b/attribute.py
+--- a/attribute.py
++++ b/attribute.py
+@@ -15,9 +15,10 @@
+ if (BASE_DIR / "agora" / "agora" / "__init__.py").is_file():
+     sys.path.insert(0, str(BASE_DIR / "agora"))
+ 
+-from agora.agent import Blackboard, Controller
++from agora.agent import AgentError, Blackboard, Controller
+ from agora.llm import ClaudeLLMProvider
+-from agora.logs import configure_logging
++from agora.logs import configure_logging, trace
++from agora.roles import TaskAgent, check_and_write_outputs
+ from agora.specs import load_agent
+ from agora.tools import tool
+ import tools
+@@ -83,6 +84,47 @@
+             "sentiment_gap": sentiment - overall if sentiment is not None else None,
+         }
+     return {"attribute_sentiments": results, "overall_sentiment": overall}
++
++
++class ValidatedScreeningAgent(TaskAgent):
++    """Publish screening decisions only after they partition the input topic IDs."""
++
++    def execute(self, blackboard, user_input=None):
++        inputs = {slot: blackboard.get(slot) for slot in self.in_slots}
++        messages = [{"role": "user", "content": self.prompt.format(**inputs)}]
++        expected = {str(topic_id) for topic_id in inputs["topic_words"]}
++        for attempt in range(3):
++            response = self.llm_provider.complete(messages)
++            result = self.parser.parse(response)
++            if not result["json"]:
++                raise AgentError(f"{self.name}: expected a ```json block in the response")
++            outputs = result["json"][0]
++            if not isinstance(outputs, dict):
++                raise AgentError(f"{self.name}: expected a dict of outputs")
++            kept = outputs.get("service_attributes")
++            rejected = outputs.get("rejected_topics")
++            if not isinstance(kept, dict) or not isinstance(rejected, dict):
++                raise AgentError(
++                    f"{self.name}: service_attributes and rejected_topics must be objects")
++            kept_ids = {str(topic_id) for topic_id in kept}
++            rejected_ids = {str(topic_id) for topic_id in rejected}
++            overlap = sorted(kept_ids & rejected_ids)
++            missing = sorted(expected - (kept_ids | rejected_ids))
++            unexpected = sorted((kept_ids | rejected_ids) - expected)
++            if not overlap and not missing and not unexpected:
++                check_and_write_outputs(self.name, blackboard, outputs, self.out_slots)
++                trace(self.name, inputs, outputs)
++                return
++            details = (f"overlapping IDs {overlap}; missing IDs {missing}; "
++                       f"unexpected IDs {unexpected}")
++            if attempt == 2:
++                raise AgentError(
++                    f"{self.name}: invalid topic coverage after 3 attempts: {details}")
++            correction = (f"Correct {details}; return every supplied topic ID in exactly "
++                          "one of service_attributes or rejected_topics and add no IDs.")
++            print(f"{self.name} retry {attempt + 1}/2: {correction}", flush=True)
++            messages.extend([{"role": "assistant", "content": response},
++                             {"role": "user", "content": correction}])
+ 
+ 
+ def _add_progress(agent, number):
+@@ -184,6 +226,10 @@
+         ("host_report.yaml", llm_complex()),
+     ], 1):
+         agent = load_agent(BASE_DIR / "agents" / filename, provider)
++        if filename == "theme_screening.yaml":
++            agent = ValidatedScreeningAgent(
++                name=agent.name, llm_provider=agent.llm_provider,
++                in_slots=agent.in_slots, out_slots=agent.out_slots, prompt=agent.prompt)
+         if filename == "host_report.yaml":
+             # Agora supplies only input slots referenced by prompt placeholders.
+             agent.prompt += (
+
+diff --git a/tools.py b/tools.py
+--- a/tools.py
++++ b/tools.py
+@@ -2,9 +2,65 @@
+ import pandas as pd
+ import re
+ import langid
++from collections import Counter
++from pathlib import Path
+ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+-from sklearn.feature_extraction.text import CountVectorizer
++from sklearn.feature_extraction.text import CountVectorizer, ENGLISH_STOP_WORDS
+ from sklearn.decomposition import LatentDirichletAllocation
++
++STOPWORD_NAMES_FILE = Path(__file__).resolve().parent / "stopword_names.txt"
++PROTECTED_SERVICE_WORDS = {"wifi", "tv", "ac", "netflix", "bbq"}
++CUSTOM_STOP_WORDS = {
++    "airbnb", "stay", "stayed", "staying", "place", "toronto", "really", "us",
++    "great", "good", "nice", "amazing", "perfect", "lovely", "wonderful",
++    "fantastic", "excellent", "awesome", "recommend", "highly", "definitely",
++    "best", "beautiful",
++}
++
++
++def build_stopwords(comments):
++    """Build topic stop words and save corpus-derived proper-name candidates.
++
++    Candidates have at least 20 total occurrences, at least one noninitial
++    occurrence, and an uppercase first letter in at least 90% of noninitial
++    occurrences. Sentence starts follow . ! ?, newlines and HTML paragraph
++    breaks. Count alphabetic tokens of at least two letters, lowercased as in
++    CountVectorizer. This heuristic can also identify place names or languages.
++    Review text is never changed. An existing, different names file is preserved.
++    """
++    total = Counter()
++    noninitial = Counter()
++    capitalized = Counter()
++    for comment in comments:
++        if not isinstance(comment, str):
++            continue
++        text = re.sub(r"(?i)<br\s*/?>|</(?:p|div)\s*>", "\n", comment)
++        text = re.sub(r"<[^>]*>", " ", text)
++        for sentence in re.split(r"[.!?\r\n]+", text):
++            for index, token in enumerate(re.findall(r"(?u)\b[^\W\d_]+\b", sentence)):
++                word = token.lower()
++                if len(word) < 2:
++                    continue
++                total[word] += 1
++                if index > 0:
++                    noninitial[word] += 1
++                    capitalized[word] += int(token[0].isupper())
++    names = sorted(word for word, count in total.items()
++                   if count >= 20 and noninitial[word] > 0
++                   and 10 * capitalized[word] >= 9 * noninitial[word]
++                   and word not in PROTECTED_SERVICE_WORDS)
++    contents = "".join(f"{name}\n" for name in names)
++    if STOPWORD_NAMES_FILE.exists():
++        if STOPWORD_NAMES_FILE.read_text(encoding="utf-8") != contents:
++            raise FileExistsError(
++                f"Preserving existing {STOPWORD_NAMES_FILE}; ask before replacing "
++                "the names list for a different corpus or configuration.")
++    else:
++        with STOPWORD_NAMES_FILE.open("x", encoding="utf-8") as output:
++            output.write(contents)
++    return sorted((set(ENGLISH_STOP_WORDS) | CUSTOM_STOP_WORDS | set(names))
++                  - PROTECTED_SERVICE_WORDS)
++
+ 
+ def prepare_reviews(corpus_file):
+     """
+diff --git a/attribute.py b/attribute.py
+--- a/attribute.py
++++ b/attribute.py
+@@ -1,4 +1,4 @@
+-?"""Discover Airbnb service attributes and report associated review sentiment."""
++﻿"""Discover Airbnb service attributes and report associated review sentiment."""
+ 
+ import logging
+ from collections import Counter
+@@ -8,7 +8,7 @@
+ import time
+ 
+ import numpy as np
+-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
++import pandas as pd
+ 
+ BASE_DIR = Path(__file__).resolve().parent
+ # Support the Agora source checkout bundled with this project.
+@@ -210,10 +210,13 @@
+         corpus_path = BASE_DIR / corpus_path
+     if not corpus_path.is_file():
+         raise FileNotFoundError(corpus_path)
++    if stopwords is None:
++        comments = pd.read_csv(corpus_path, usecols=["comments"])["comments"]
++        stopwords = tools.build_stopwords(comments)
+     blackboard = Blackboard({
+         "corpus_file": str(corpus_path),
+         "num_topics": num_topics,
+-        "stopwords": sorted(ENGLISH_STOP_WORDS) if stopwords is None else list(stopwords),
++        "stopwords": list(stopwords),
+     })
+     controller = Controller(blackboard, "insights")
+     for number, (filename, provider) in enumerate([
+diff --git a/experiment_topics.py b/experiment_topics.py
+--- a/experiment_topics.py
++++ b/experiment_topics.py
+@@ -8,7 +8,7 @@
+ import time
+ 
+ import sklearn
+-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
++import pandas as pd
+ 
+ import tools
+ 
+@@ -19,7 +19,8 @@
+     corpus = base / "data" / "reviews.csv"
+     output = base / "topic_experiments.md"
+     counts = [4, 6, 8, 10, 12, 15, 18]
+-    stopwords = sorted(set(ENGLISH_STOP_WORDS) | {"airbnb", "stay", "stayed"})
++    comments = pd.read_csv(corpus, usecols=["comments"])["comments"]
++    stopwords = tools.build_stopwords(comments)
+     settings = {
+         "corpus": str(corpus),
+         "corpus_sha256": hashlib.sha256(corpus.read_bytes()).hexdigest(),
+@@ -27,6 +28,11 @@
+             inspect.getsource(tools.prepare_reviews).encode("utf-8")).hexdigest(),
+         "model_topics_sha256": hashlib.sha256(
+             inspect.getsource(tools.model_topics).encode("utf-8")).hexdigest(),
++        "build_stopwords_sha256": hashlib.sha256(
++            inspect.getsource(tools.build_stopwords).encode("utf-8")).hexdigest(),
++        "stopword_names": tools.STOPWORD_NAMES_FILE.read_text(encoding="utf-8").splitlines(),
++        "name_detection": "At least 20 total occurrences; at least one noninitial "
++                          "occurrence; capitalized in at least 90% of noninitial occurrences.",
+         "sklearn_version": sklearn.__version__,
+         "stopwords": stopwords,
+         "vectorizer": {"max_df": 0.95, "min_df": 5, "max_features": 5000,
+diff --git a/test_stopwords.py b/test_stopwords.py
+new file mode 100644
+--- /dev/null
++++ b/test_stopwords.py
+@@ -0,0 +1,74 @@
++"""Offline tests for stop-word detection; never construct an LLM client."""
++
++from contextlib import nullcontext
++import io
++import sys
++import unittest
++from unittest.mock import Mock, patch
++
++from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
++import tools
++
++
++class StopwordTests(unittest.TestCase):
++    def setUp(self):
++        self.names_file = Mock()
++        self.names_file.exists.return_value = False
++        self.buffer = io.StringIO()
++        self.names_file.open.return_value = nullcontext(self.buffer)
++        patcher = patch.object(tools, "STOPWORD_NAMES_FILE", self.names_file)
++        patcher.start()
++        self.addCleanup(patcher.stop)
++
++    def test_names_custom_words_and_protected_service_terms(self):
++        comments = ["We met Amy and Graeme and used WiFi TV AC Netflix BBQ."] * 20
++        words = tools.build_stopwords(comments)
++        self.assertEqual(words, sorted(set(words)))
++        self.assertTrue(set(ENGLISH_STOP_WORDS).issubset(words))
++        self.assertTrue(tools.CUSTOM_STOP_WORDS.issubset(words))
++        self.assertTrue({"amy", "graeme"}.issubset(words))
++        self.assertFalse(tools.PROTECTED_SERVICE_WORDS.intersection(words))
++        self.assertEqual(self.buffer.getvalue(), "amy\ngraeme\n")
++        self.assertTrue({"clean", "room", "host", "location"}.isdisjoint(words))
++
++    def test_sentence_initial_names_do_not_qualify(self):
++        comments = ["Amy helped. Graeme cooked! Lucille smiled? Alan waved.\n"
++                    "Julie arrived<br/>Hugh stayed.</p>Robert left."] * 30
++        words = tools.build_stopwords(comments)
++        self.assertTrue({"amy", "graeme", "lucille", "alan", "julie", "hugh", "robert"}
++                        .isdisjoint(words))
++        self.assertEqual(self.buffer.getvalue(), "")
++
++    def test_frequency_and_capitalization_boundaries(self):
++        comments = (["We met Casey."] * 90 + ["We met casey."] * 10
++                    + ["We met Jodie."] * 89 + ["We met jodie."] * 11
++                    + ["We met Julian."] * 19)
++        words = tools.build_stopwords(comments)
++        self.assertIn("casey", words)
++        self.assertNotIn("jodie", words)
++        self.assertNotIn("julian", words)
++        self.assertEqual(self.buffer.getvalue(), "casey\n")
++
++    def test_total_frequency_counts_initial_occurrences_but_ratio_excludes_them(self):
++        words = tools.build_stopwords(["Quinn welcomed guests."] * 19 + ["We met Quinn."])
++        self.assertIn("quinn", words)
++        self.assertEqual(self.buffer.getvalue(), "quinn\n")
++
++    def test_missing_comments_are_ignored_and_same_file_is_reused(self):
++        comments = [None, float("nan")] + ["We met Amy."] * 20
++        first = tools.build_stopwords(comments)
++        self.names_file.exists.return_value = True
++        self.names_file.read_text.return_value = self.buffer.getvalue()
++        self.assertEqual(tools.build_stopwords(comments), first)
++        self.assertEqual(self.names_file.open.call_count, 1)
++
++    def test_different_existing_names_file_is_preserved(self):
++        self.names_file.exists.return_value = True
++        self.names_file.read_text.return_value = "previous\n"
++        with self.assertRaisesRegex(FileExistsError, "Preserving existing"):
++            tools.build_stopwords(["We met Amy."] * 20)
++        self.names_file.open.assert_not_called()
++
++
++if __name__ == "__main__":
++    unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout, verbosity=2))

@@ -1,0 +1,40 @@
+{
+  "models": {
+    "CLAUDE_HAIKU": "claude-haiku-4-5-20251001",
+    "CLAUDE_SONNET": "claude-sonnet-5-5"
+  },
+  "status": "ok",
+  "events": 122,
+  "screening_class": "ValidatedScreeningAgent",
+  "accepted_topics": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "7",
+    "8",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14"
+  ],
+  "rejected_topics": [
+    "6",
+    "9"
+  ],
+  "overlap": [],
+  "missing": [],
+  "unexpected": [],
+  "screening_attempts": 1,
+  "topic_6_decision": "rejected",
+  "topic_6_reason": "Pure evaluative language ('great', 'highly recommend', 'perfect') without substantive service attribute words beyond generic location praise.",
+  "report_insights": 5,
+  "source_files_changed": [
+    "attribute.py"
+  ],
+  "original_run_preserved": true,
+  "all_seven_agents_completed": true
+}
