@@ -15,7 +15,7 @@ logger = logging.getLogger("agora")
 
 def load_yaml(path):
     """Safely load a yaml file."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 def load_agent(file_path, llm_provider=None):

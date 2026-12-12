@@ -1,5 +1,47 @@
 role: TopicModeling
-description: Identifies recurring service-related topics in Airbnb reviews using LDA.
+description: >
+  Fits LDA to cleaned Airbnb review comments using the supplied topic count
+  and stop words. Returns topic keywords and review-topic proportions for
+  service attribute labeling and sentiment analysis.
+
+# reviews: cleaned DataFrame; model comments without changing review order.
+# num_topics: positive integer selected through the experiments below.
+# stopwords: complete list of standard English and custom stop words.
+# model_topics passes this list directly to CountVectorizer; it does not
+# automatically add standard English stop words.
 in_slots: [reviews, num_topics, stopwords]
+# topic_words: zero-based topic IDs mapped to top words.
+# theta: N x num_topics matrix in input review order, with non-negative
+# proportions summing to one per row. Topics are discovered from the corpus;
+# do not assume that every topic represents a service attribute.
 out_slots: [topic_words, theta]
+# Selection workflow, performed outside this deterministic tool agent:
+# 1. Experiment with counts such as 4, 6, 8, 10, 12 and 15, expanding or
+#    refining the range as needed. These are candidates, not validated choices.
+# 2. Keep the cleaned review sample, vocabulary, stop words and LDA settings
+#    consistent across comparisons and record the random seeds.
+# 3. Inspect top words and representative reviews. Record when coherent,
+#    distinct topics emerge and when added topics mainly duplicate, fragment
+#    or add noise to existing topics.
+# 4. Adapt W08/topic-branching/topic_branching.py to load Airbnb comments
+#    instead of its original dataset. Match the review cleaning, sampling,
+#    vectorizer and LDA settings used here. Use a separate cache for each
+#    corpus/preprocessing configuration to avoid reusing unrelated models.
+#    Run branching directly on the review corpus without the agent chain.
+# 5. Use observed branches and splits to support or challenge the initial
+#    choice. A branching plot alone does not prove an optimal topic count.
+# 6. Supply the chosen num_topics and document counts tried, distinct topics,
+#    redundant splits, final choice and limitations in the analysis report.
+#
+# Stop-word selection:
+# - Start with standard English stop words; trial custom boilerplate terms
+#   such as airbnb, stay and stayed only if they obscure useful distinctions.
+# - Retain informative service terms such as room, clean, host and location;
+#   frequency alone does not justify removing them.
+# - Record the exact final list, reasons for custom additions and observed
+#   effects. Apply stop words to topic features only, preserving review text
+#   for VADER sentiment scoring.
+#
+# These comments specify the workflow; YAML alone does not run experiments,
+# adapt the branching script or establish a justified final configuration.
 tool: model_topics

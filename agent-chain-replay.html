@@ -1,0 +1,1705 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent Chain Replay</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>html{color-scheme:light} body{margin:0} [hidden]{display:none!important}</style>
+<style>
+/* Layout: header strip, full-width chain graph, transport + lane timeline, then three working panels (log / event / blackboard). */
+:root {
+  --bg: #f4f5f8; --surface: #ffffff; --sunk: #eceef3; --ink: #1a2030; --muted: #5b6477; --line: #d7dbe4;
+  --accent: #3346c9; --accent-soft: #e6e9fb;
+  --run: #b86e00; --run-soft: #fbefdc; --ok: #1d8350; --ok-soft: #e0f2e8; --err: #c4343a; --err-soft: #fbe3e4;
+  --idle: #8a92a3;
+  --f-display: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f121a; --surface: #161a24; --sunk: #1c2130; --ink: #e5e8f0; --muted: #929bb0; --line: #2a3142;
+  --accent: #8798ff; --accent-soft: #232b4d;
+  --run: #f2a83c; --run-soft: #3a2c14; --ok: #4cc58a; --ok-soft: #163327; --err: #ff6d72; --err-soft: #3d1a1d;
+  --idle: #6d7589; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f121a; --surface: #161a24; --sunk: #1c2130; --ink: #e5e8f0; --muted: #929bb0; --line: #2a3142;
+  --accent: #8798ff; --accent-soft: #232b4d;
+  --run: #f2a83c; --run-soft: #3a2c14; --ok: #4cc58a; --ok-soft: #163327; --err: #ff6d72; --err-soft: #3d1a1d;
+  --idle: #6d7589; color-scheme: dark }
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.45; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 20px 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 16px; }
+.mono { font-family: var(--f-mono); }
+h1 { font-family: var(--f-display); font-weight: 700; font-size: 22px; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0; }
+
+header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; justify-content: space-between; }
+.title-block { display: grid; gap: 4px; min-width: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted); white-space: nowrap; }
+.pill.warn { background: var(--run-soft); color: var(--run); border-color: transparent; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.pill.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
+.loaders { display: flex; flex-wrap: wrap; gap: 8px; }
+button, .filebtn { font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+button:hover, .filebtn:hover { border-color: var(--accent); }
+button:focus-visible, .filebtn:focus-within, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+.filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.filebtn { position: relative; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+.graph-scroll { overflow-x: auto; padding: 8px 4px; }
+#graph { display: block; margin: 0 auto; }
+#graph text { font-family: var(--f-body); }
+.edge { fill: none; stroke-linejoin: round; stroke: var(--line); stroke-width: 1.6; }
+.edge.read.hot { stroke: var(--accent); stroke-width: 2.4; stroke-dasharray: 6 5; animation: flow .6s linear infinite; }
+.edge.write.hot { stroke: var(--ok); stroke-width: 2.4; stroke-dasharray: 6 5; animation: flow .6s linear infinite; }
+.edge.observed { stroke-dasharray: 2 4; }
+@keyframes flow { to { stroke-dashoffset: -11; } }
+@media (prefers-reduced-motion: reduce) { .edge.hot { animation: none !important; } .pulse { animation: none !important; } }
+.node { cursor: pointer; }
+.slot rect.box { fill: var(--surface); stroke: var(--idle); stroke-width: 1.4; stroke-dasharray: 4 3; }
+.slot.filled rect.box { fill: var(--accent-soft); stroke: var(--accent); stroke-dasharray: none; }
+.slot.hot rect.box { stroke-width: 2.6; }
+.slot .name { fill: var(--ink); font-family: var(--f-mono); font-size: 12px; font-weight: 500; }
+.slot .val { fill: var(--muted); font-size: 11px; font-family: var(--f-mono); }
+.slot .goal { fill: var(--accent); font-size: 9.5px; font-weight: 700; letter-spacing: .08em; }
+.agent rect.box { fill: var(--sunk); stroke: var(--line); stroke-width: 1.4; }
+.agent .stripe { fill: var(--idle); }
+.agent .name { fill: var(--ink); font-size: 13px; font-weight: 600; }
+.agent .state { fill: var(--muted); font-size: 11px; }
+.agent .count { fill: var(--muted); font-size: 10.5px; font-family: var(--f-mono); }
+.agent.checking rect.box { stroke: var(--accent); stroke-width: 2; }
+.agent.ready .stripe { fill: var(--accent); }
+.agent.blocked .stripe { fill: var(--idle); }
+.agent.running rect.box, .agent.llm rect.box { fill: var(--run-soft); stroke: var(--run); stroke-width: 2.2; }
+.agent.running .stripe, .agent.llm .stripe { fill: var(--run); }
+.agent.done rect.box { fill: var(--ok-soft); stroke: var(--ok); }
+.agent.done .stripe { fill: var(--ok); }
+.agent.error rect.box { fill: var(--err-soft); stroke: var(--err); stroke-width: 2.2; }
+.agent.error .stripe { fill: var(--err); }
+.agent.inactive { opacity: .45; }
+.agent.inactive rect.box { stroke-dasharray: 4 3; }
+.agent.tool rect.box, .agent.human rect.box { fill: var(--run-soft); stroke: var(--run); stroke-width: 2.2; }
+.agent.tool .stripe, .agent.human .stripe { fill: var(--run); }
+.pulse { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
+.sel rect.box { stroke: var(--ink) !important; stroke-width: 2.4 !important; }
+
+.transport { display: grid; gap: 12px; padding: 14px 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls .grow { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+#scrub { flex: 1; min-width: 0; accent-color: var(--accent); }
+.counter { font-family: var(--f-mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+select { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
+.now { font-size: 15px; font-weight: 500; min-height: 22px; }
+.now .who { font-weight: 700; }
+.tl-scroll { overflow-x: auto; }
+#timeline { display: block; }
+#timeline text { font-family: var(--f-body); fill: var(--muted); font-size: 11px; }
+
+.panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1000px) { .panels { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .panels .log-card { grid-column: 1 / -1; } }
+@media (max-width: 680px) { .panels { grid-template-columns: minmax(0,1fr); } }
+.log { max-height: 460px; overflow-y: auto; font-size: 12.5px; }
+.log-row { display: grid; grid-template-columns: 30px 86px minmax(0,1fr); gap: 6px; padding: 4px 14px; cursor: pointer; border-left: 3px solid transparent; align-items: baseline; }
+.log-row:hover { background: var(--sunk); }
+.log-row.past { color: var(--ink); }
+.log-row.future { color: var(--muted); opacity: .6; }
+.log-row.cur { background: var(--accent-soft); border-left-color: var(--accent); }
+.log-row .seq { font-family: var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.log-row .typ { font-family: var(--f-mono); font-size: 11px; font-weight: 500; }
+.log-row .desc { overflow-wrap: anywhere; }
+.t-read { color: var(--accent); } .t-write { color: var(--ok); } .t-check { color: var(--muted); }
+.t-start, .t-llm_request, .t-llm_response, .t-tool_call, .t-tool_result { color: var(--run); } .t-end { color: var(--ok); } .t-error { color: var(--err); }
+.t-iteration { color: var(--ink); font-weight: 700 !important; }
+.iter-sep { padding: 6px 14px 2px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--line); }
+.filters { display: flex; gap: 10px; font-size: 12px; color: var(--muted); align-items: center; }
+.filters label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+
+.detail { padding: 14px 16px; display: grid; gap: 12px; }
+.kv { display: grid; grid-template-columns: 110px minmax(0,1fr); gap: 4px 10px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+pre.code { margin: 0; font-family: var(--f-mono); font-size: 11.5px; line-height: 1.5; background: var(--sunk); border-radius: 8px; padding: 10px 12px;
+  max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.empty-note { color: var(--muted); font-size: 13px; }
+.bb { display: grid; }
+.bb-slot { border-top: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 6px; }
+.bb-slot:first-child { border-top: none; }
+.bb-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.bb-name { font-family: var(--f-mono); font-weight: 500; font-size: 13px; }
+.bb-tag { font-size: 11px; color: var(--muted); }
+.bb-slot.just { background: var(--ok-soft); }
+.bb-slot details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.notice { font-size: 13px; color: var(--muted); padding: 10px 14px; background: var(--sunk); border-radius: 8px; }
+.notice b { color: var(--ink); }
+.foot { font-size: 12.5px; color: var(--muted); max-width: 75ch; }
+.foot code { font-family: var(--f-mono); font-size: 12px; background: var(--sunk); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>Agent Chain Replay</h1>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="loaders">
+      <label class="filebtn" for="file-trace">Load trace (.json)<input id="file-trace" type="file" accept=".json,application/json"></label>
+      <label class="filebtn" for="file-py">Load pipeline (.py)<input id="file-py" type="file" accept=".py,text/x-python,text/plain"></label>
+      <button id="btn-sample" type="button">Sample: claim_checker.py</button>
+    </div>
+  </header>
+
+  <div id="banner" class="notice" hidden></div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Agent chain · inferred from input and output slots</h2>
+      <div class="legend">
+        <span><i class="sw" style="border:1.5px dashed var(--idle)"></i>slot empty</span>
+        <span><i class="sw" style="background:var(--accent-soft);border:1.5px solid var(--accent)"></i>slot filled</span>
+        <span><i class="sw" style="background:var(--accent)"></i>ready</span>
+        <span><i class="sw" style="background:var(--run)"></i>running</span>
+        <span><i class="sw" style="background:var(--ok)"></i>done</span>
+        <span><i class="sw" style="background:var(--err)"></i>error</span>
+      </div>
+    </div>
+    <div class="graph-scroll"><svg id="graph" role="img" aria-label="Agent chain graph"></svg></div>
+  </section>
+
+  <section class="card">
+    <div class="transport">
+      <div class="controls">
+        <button id="btn-first" type="button" title="First event (Home)">⏮</button>
+        <button id="btn-prev" type="button" title="Previous (←)">◀</button>
+        <button id="btn-play" type="button" class="primary" title="Play / pause (Space)">▶ Play</button>
+        <button id="btn-next" type="button" title="Next (→)">▶︎</button>
+        <button id="btn-last" type="button" title="Last event (End)">⏭</button>
+        <div class="grow"><input id="scrub" type="range" min="0" max="0" value="0" aria-label="Replay position"><span class="counter" id="counter"></span></div>
+        <label class="filters" for="speed">Speed
+          <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <label class="filters" for="stepmode">Step
+          <select id="stepmode"><option value="all">every event</option><option value="actions" selected>agent actions</option></select></label>
+      </div>
+      <div class="now" id="now"></div>
+      <div class="tl-scroll"><svg id="timeline" aria-label="Execution timeline"></svg></div>
+    </div>
+  </section>
+
+  <div class="panels">
+    <section class="card log-card">
+      <div class="card-head"><h2>Event log</h2>
+        <div class="filters"><label for="show-reads"><input id="show-reads" type="checkbox"> reads</label><label for="show-checks"><input id="show-checks" type="checkbox" checked> checks</label></div>
+      </div>
+      <div class="log" id="log"></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 id="detail-title">Current event</h2></div>
+      <div class="detail" id="detail"></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Blackboard at this step</h2><span class="bb-tag" id="bb-count"></span></div>
+      <div class="bb" id="bb"></div>
+    </section>
+  </div>
+
+  <p class="foot">Record a real run with <code>python agora_recorder.py claims.py -o trace.json</code>, then load the JSON here. The chain is inferred from the pipeline source: <code>in_slots</code>/<code>out_slots</code> of <code>TaskAgent</code> and <code>ToolAgent</code> instances, or, for <code>Agent</code> subclasses, the slots read in <code>can_execute</code>/<code>execute</code> and written with <code>blackboard.update</code>. Agents are labelled by name. Slots seen only at run time are added as dotted edges. Keys: Space play/pause, ← → step, Home/End.</p>
+</div>
+
+<script type="application/json" id="sample-trace">{
+ "format": "agora-trace/1",
+ "script": "claim_checker.py",
+ "recorded_at": "2026-11-22T09:53:58-0500",
+ "status": "ok",
+ "stubbed_agents": [],
+ "source": "\"\"\"The Claim Checker as a team of agora agents, defined in Python.\n(claim_checker_specs.py builds the same team from YAML specs.)\n\nSlides: \"Code: the Change Extractor\", \"Code: a team on a blackboard\",\n        \"Not every micro-agent needs an LLM\", \"Extending the Blackboard\",\n        \"Touchpoints: ask the user\"\nRun:    python claim_checker.py                 (with Citation Lookup)\n        python claim_checker.py --no-citations\n        python claim_checker.py --review        (user accepts or rejects notes)\n\"\"\"\nimport json\nimport logging\nimport re\nimport sys\n\nfrom agora.agent import Agent, Blackboard, Controller\nfrom agora.llm import ClaudeLLMProvider\nfrom agora.logs import configure_logging, trace\nfrom agora.roles import TaskAgent, ToolAgent\n\nfrom claim_tools import lookup_citations\n\nEXAMPLE = (\"Global surface temperature has increased by about 1.1°C since \"\n    \"pre-industrial times. Sea level rise has accelerated since 2006, and \"\n    \"glaciers are retreating almost everywhere. We think this matters.\")\n\n\ndef make_change_extractor(llm_provider):\n    return TaskAgent(\"ChangeExtractor\", llm_provider,\n        in_slots=[\"change\"], out_slots=[\"statements\"],\n        prompt=\"Extract all new or modified statements from the change. \"\n            \"Split compound sentences into separate statements.\\n\"\n            \"Change: {change}\\n\"\n            \"statements: a list of strings\")\n\n\ndef make_statement_decomposer(llm_provider):\n    return TaskAgent(\"StatementDecomposer\", llm_provider,\n        in_slots=[\"statements\"], out_slots=[\"claims\"],\n        prompt=\"For each statement, decide whether it contains a factual claim, \"\n            \"statistical information, a research finding, a historical fact, \"\n            \"or a technical specification that needs a citation. Statements \"\n            \"that already cite a source do not need a citation.\\n\"\n            \"Statements: {statements}\\n\"\n            \"claims: a list of objects with the keys statement, \"\n            \"needs_citation (true or false), and reason\")\n\n\ndef make_feedback_generator(llm_provider, citations=True):\n    in_slots = [\"claims\", \"citations\"] if citations else [\"claims\"]\n    sources = \"Candidate sources: {citations}\\n\" if citations else \"\"\n    return TaskAgent(\"FeedbackGenerator\", llm_provider,\n        in_slots=in_slots, out_slots=[\"notes\"],\n        prompt=\"Write a short margin note for each claim that needs a citation. \"\n            \"Say why the claim needs support. If candidate sources are listed \"\n            \"for the claim, suggest the most relevant one; otherwise, ask the \"\n            \"author to add a citation. Skip claims that need no citation.\\n\"\n            \"Claims: {claims}\\n\" + sources +\n            \"notes: a list of objects with the keys statement and text\")\n\n\ndef make_citation_lookup():\n    # A tool agent: no LLM, just a function\n    return ToolAgent(\"CitationLookup\", in_slots=[\"claims\"],\n        out_slots=[\"citations\"], tool=lookup_citations)\n\n\nclass NoteReviewer(Agent):\n    \"\"\"User touchpoint: the user accepts or rejects the notes.\"\"\"\n\n    def can_execute(self, blackboard):\n        return blackboard.get(\"notes\") is not None and blackboard.get(\"decisions\") is None\n\n    def needs_human_input(self, blackboard):\n        notes = blackboard.get(\"notes\")\n        if not notes:\n            return None\n        listing = \"\\n\".join(f\"{i}. {note['text']}\" for i, note in enumerate(notes, 1))\n        return {\"prompt\": f\"{listing}\\nAccept which notes? (eg, 1,3)\"}\n\n    def execute(self, blackboard, user_input=None):\n        notes = blackboard.get(\"notes\")\n        accepted = {int(i) for i in re.findall(r\"\\d+\", user_input or \"\")}\n        decisions = [{**note, \"accepted\": i in accepted}\n            for i, note in enumerate(notes, 1)]\n        blackboard.update(\"decisions\", decisions)\n        trace(self.name, {\"notes\": notes}, {\"decisions\": decisions})\n\n\ndef build_team(llm_provider, change, citations=True, review=False):\n    blackboard = Blackboard({\"change\": change})\n    controller = Controller(blackboard, \"decisions\" if review else \"notes\")\n    controller.add_agent(make_change_extractor(llm_provider))\n    controller.add_agent(make_statement_decomposer(llm_provider))\n    if citations:\n        controller.add_agent(make_citation_lookup())\n    controller.add_agent(make_feedback_generator(llm_provider, citations))\n    if review:\n        controller.add_agent(NoteReviewer(\"NoteReviewer\"))\n    return blackboard, controller\n\n\nif __name__ == \"__main__\":\n    configure_logging(logging.INFO, trace_file=\"logs/trace.jsonl\")\n    llm_provider = ClaudeLLMProvider(system=\"You are a careful editor.\")\n    review = \"--review\" in sys.argv\n    blackboard, controller = build_team(llm_provider,\n        change={\"added\": [EXAMPLE], \"modified\": []},\n        citations=\"--no-citations\" not in sys.argv, review=review)\n    controller.run()\n    result = blackboard.get(\"decisions\" if review else \"notes\")\n    print(json.dumps(result, indent=2, ensure_ascii=False))\n",
+ "events": [
+  {
+   "seq": 0,
+   "t": 918.14,
+   "type": "blackboard_init",
+   "actor": "controller",
+   "iteration": 0,
+   "data": {
+    "change": {
+     "added": [
+      "Global surface temperature has increased by about 1.1°C since pre-industrial times. Sea level rise has accelerated since 2006, and glaciers are retreating almost everywhere. We think this matters."
+     ],
+     "modified": []
+    }
+   }
+  },
+  {
+   "seq": 1,
+   "t": 918.16,
+   "type": "agent_added",
+   "actor": "controller",
+   "iteration": 0,
+   "agent": "ChangeExtractor",
+   "cls": "TaskAgent",
+   "provider": "ClaudeLLMProvider",
+   "system": "You are a careful editor.",
+   "model": "claude-haiku-4-5-20251001"
+  },
+  {
+   "seq": 2,
+   "t": 918.17,
+   "type": "agent_added",
+   "actor": "controller",
+   "iteration": 0,
+   "agent": "StatementDecomposer",
+   "cls": "TaskAgent",
+   "provider": "ClaudeLLMProvider",
+   "system": "You are a careful editor.",
+   "model": "claude-haiku-4-5-20251001"
+  },
+  {
+   "seq": 3,
+   "t": 918.19,
+   "type": "agent_added",
+   "actor": "controller",
+   "iteration": 0,
+   "agent": "CitationLookup",
+   "cls": "ToolAgent",
+   "provider": null,
+   "system": null,
+   "model": null
+  },
+  {
+   "seq": 4,
+   "t": 918.2,
+   "type": "agent_added",
+   "actor": "controller",
+   "iteration": 0,
+   "agent": "FeedbackGenerator",
+   "cls": "TaskAgent",
+   "provider": "ClaudeLLMProvider",
+   "system": "You are a careful editor.",
+   "model": "claude-haiku-4-5-20251001"
+  },
+  {
+   "seq": 5,
+   "t": 918.2,
+   "type": "run_start",
+   "actor": "controller",
+   "iteration": 0,
+   "solution_topic": "notes",
+   "agents": [
+    "ChangeExtractor",
+    "StatementDecomposer",
+    "CitationLookup",
+    "FeedbackGenerator"
+   ],
+   "max_iterations": 5
+  },
+  {
+   "seq": 6,
+   "t": 918.21,
+   "type": "iteration",
+   "actor": "controller",
+   "iteration": 1,
+   "n": 1
+  },
+  {
+   "seq": 7,
+   "t": 918.21,
+   "type": "read",
+   "actor": "controller",
+   "iteration": 1,
+   "slot": "notes",
+   "value": null,
+   "empty": true,
+   "loop_guard": true
+  },
+  {
+   "seq": 8,
+   "t": 918.22,
+   "type": "read",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "slot": "change",
+   "value": {
+    "added": [
+     "Global surface temperature has increased by about 1.1°C since pre-industrial times. Sea level rise has accelerated since 2006, and glaciers are retreating almost everywhere. We think this matters."
+    ],
+    "modified": []
+   },
+   "empty": false
+  },
+  {
+   "seq": 9,
+   "t": 918.22,
+   "type": "read",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "slot": "statements",
+   "value": null,
+   "empty": true
+  },
+  {
+   "seq": 10,
+   "t": 918.23,
+   "type": "check",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "agent": "ChangeExtractor",
+   "result": true
+  },
+  {
+   "seq": 11,
+   "t": 918.28,
+   "type": "start",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "agent": "ChangeExtractor",
+   "user_input": null
+  },
+  {
+   "seq": 12,
+   "t": 918.29,
+   "type": "read",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "slot": "change",
+   "value": {
+    "added": [
+     "Global surface temperature has increased by about 1.1°C since pre-industrial times. Sea level rise has accelerated since 2006, and glaciers are retreating almost everywhere. We think this matters."
+    ],
+    "modified": []
+   },
+   "empty": false
+  },
+  {
+   "seq": 15,
+   "t": 918.3,
+   "type": "llm_request",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "agent": "ChangeExtractor",
+   "prompt": "Extract all new or modified statements from the change. Split compound sentences into separate statements.\nChange: {'added': ['Global surface temperature has increased by about 1.1°C since pre-industrial times. Sea level rise has accelerated since 2006, and glaciers are retreating almost everywhere. We think this matters.'], 'modified': []}\nstatements: a list of strings\nRespond with a ```json block that contains a JSON object with exactly these keys: statements."
+  },
+  {
+   "seq": 16,
+   "t": 1975.69,
+   "type": "llm_response",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "agent": "ChangeExtractor",
+   "response": "```json\n{\n  \"statements\": [\n    \"Global surface temperature has increased by about 1.1°C since pre-industrial times.\",\n    \"Sea level rise has accelerated since 2006.\",\n    \"Glaciers are retreating almost everywhere.\",\n    \"We think this matters.\"\n  ]\n}\n```",
+   "stubbed": false,
+   "ms": 1057.38
+  },
+  {
+   "seq": 19,
+   "t": 1975.87,
+   "type": "write",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "slot": "statements",
+   "value": [
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+    "Sea level rise has accelerated since 2006.",
+    "Glaciers are retreating almost everywhere.",
+    "We think this matters."
+   ]
+  },
+  {
+   "seq": 20,
+   "t": 1976.18,
+   "type": "end",
+   "actor": "ChangeExtractor",
+   "iteration": 1,
+   "agent": "ChangeExtractor",
+   "ms": 1057.89
+  },
+  {
+   "seq": 21,
+   "t": 1976.25,
+   "type": "read",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "slot": "statements",
+   "value": [
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+    "Sea level rise has accelerated since 2006.",
+    "Glaciers are retreating almost everywhere.",
+    "We think this matters."
+   ],
+   "empty": false
+  },
+  {
+   "seq": 22,
+   "t": 1976.26,
+   "type": "read",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "slot": "claims",
+   "value": null,
+   "empty": true
+  },
+  {
+   "seq": 23,
+   "t": 1976.26,
+   "type": "check",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "agent": "StatementDecomposer",
+   "result": true
+  },
+  {
+   "seq": 24,
+   "t": 1976.29,
+   "type": "start",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "agent": "StatementDecomposer",
+   "user_input": null
+  },
+  {
+   "seq": 25,
+   "t": 1976.29,
+   "type": "read",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "slot": "statements",
+   "value": [
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+    "Sea level rise has accelerated since 2006.",
+    "Glaciers are retreating almost everywhere.",
+    "We think this matters."
+   ],
+   "empty": false
+  },
+  {
+   "seq": 27,
+   "t": 1976.32,
+   "type": "llm_request",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "agent": "StatementDecomposer",
+   "prompt": "For each statement, decide whether it contains a factual claim, statistical information, a research finding, a historical fact, or a technical specification that needs a citation. Statements that already cite a source do not need a citation.\nStatements: ['Global surface temperature has increased by about 1.1°C since pre-industrial times.', 'Sea level rise has accelerated since 2006.', 'Glaciers are retreating almost everywhere.', 'We think this matters.']\nclaims: a list of objects with the keys statement, needs_citation (true or false), and reason\nRespond with a ```json block that contains a JSON object with exactly these keys: claims."
+  },
+  {
+   "seq": 30,
+   "t": 4423.91,
+   "type": "llm_response",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "agent": "StatementDecomposer",
+   "response": "```json\n{\n  \"claims\": [\n    {\n      \"statement\": \"Global surface temperature has increased by about 1.1°C since pre-industrial times.\",\n      \"needs_citation\": true,\n      \"reason\": \"This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe.\"\n    },\n    {\n      \"statement\": \"Sea level rise has accelerated since 2006.\",\n      \"needs_citation\": true,\n      \"reason\": \"This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate.\"\n    },\n    {\n      \"statement\": \"Glaciers are retreating almost everywhere.\",\n      \"needs_citation\": true,\n      \"reason\": \"This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support.\"\n    },\n    {\n      \"statement\": \"We think this matters.\",\n      \"needs_citation\": false,\n      \"reason\": \"This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation.\"\n    }\n  ]\n}\n```",
+   "stubbed": false,
+   "ms": 2447.59
+  },
+  {
+   "seq": 32,
+   "t": 4424.04,
+   "type": "write",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "slot": "claims",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "needs_citation": true,
+     "reason": "This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "needs_citation": true,
+     "reason": "This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "needs_citation": true,
+     "reason": "This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support."
+    },
+    {
+     "statement": "We think this matters.",
+     "needs_citation": false,
+     "reason": "This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation."
+    }
+   ]
+  },
+  {
+   "seq": 33,
+   "t": 4424.37,
+   "type": "end",
+   "actor": "StatementDecomposer",
+   "iteration": 1,
+   "agent": "StatementDecomposer",
+   "ms": 2448.07
+  },
+  {
+   "seq": 34,
+   "t": 4424.45,
+   "type": "read",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "slot": "claims",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "needs_citation": true,
+     "reason": "This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "needs_citation": true,
+     "reason": "This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "needs_citation": true,
+     "reason": "This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support."
+    },
+    {
+     "statement": "We think this matters.",
+     "needs_citation": false,
+     "reason": "This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation."
+    }
+   ],
+   "empty": false
+  },
+  {
+   "seq": 35,
+   "t": 4424.47,
+   "type": "read",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "slot": "citations",
+   "value": null,
+   "empty": true
+  },
+  {
+   "seq": 36,
+   "t": 4424.48,
+   "type": "check",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "agent": "CitationLookup",
+   "result": true
+  },
+  {
+   "seq": 37,
+   "t": 4424.51,
+   "type": "start",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "agent": "CitationLookup",
+   "user_input": null
+  },
+  {
+   "seq": 38,
+   "t": 4424.52,
+   "type": "read",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "slot": "claims",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "needs_citation": true,
+     "reason": "This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "needs_citation": true,
+     "reason": "This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "needs_citation": true,
+     "reason": "This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support."
+    },
+    {
+     "statement": "We think this matters.",
+     "needs_citation": false,
+     "reason": "This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation."
+    }
+   ],
+   "empty": false
+  },
+  {
+   "seq": 39,
+   "t": 9416.26,
+   "type": "write",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "slot": "citations",
+   "value": {
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.": [
+     [
+      "The rate of surface temperature increase has generally been more rapid in Africa than the global average and by at least 0.1°C–0.2°C during 1961–2015",
+      5.798550128936768
+     ],
+     [
+      "The SRCCL concluded that since the pre-industrial period, surface air temperature over land areas has risen nearly twice as much as the global mean surface temperature",
+      5.118764400482178
+     ],
+     [
+      "Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years",
+      4.741991996765137
+     ]
+    ],
+    "Sea level rise has accelerated since 2006.": [
+     [
+      "There is very high confidence that global mean sea level rise has accelerated in recent decades which, combined with increases in tropical cyclone winds and rainfall and increases in extreme waves, has exacerbated extreme sea level events and coastal hazards",
+      6.220510959625244
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018",
+      5.138354778289795
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr –1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr –1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr –1 between 2006 and 2018",
+      5.138354778289795
+     ]
+    ],
+    "Glaciers are retreating almost everywhere.": [
+     [
+      "The global nature of glacier retreat since the 1950s, with almost all of the world’s glaciers retreating synchronously, is unprecedented in at least the last 2000 years",
+      4.755856037139893
+     ],
+     [
+      "The SROCC noted that these declines are projected to continue almost everywhere over the 21st century (high confidence), with complete glacier loss expected in regions with only small glaciers",
+      4.690053462982178
+     ],
+     [
+      "With few exceptions, glaciers have retreated since the second half of the 19th century and have continued to retreat at increased rates since the 1990s (very high confidence); this behaviour is unprecedented in at least the last 2000 years",
+      4.105803966522217
+     ]
+    ]
+   }
+  },
+  {
+   "seq": 40,
+   "t": 9416.77,
+   "type": "end",
+   "actor": "CitationLookup",
+   "iteration": 1,
+   "agent": "CitationLookup",
+   "ms": 4992.25
+  },
+  {
+   "seq": 41,
+   "t": 9416.82,
+   "type": "read",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "claims",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "needs_citation": true,
+     "reason": "This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "needs_citation": true,
+     "reason": "This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "needs_citation": true,
+     "reason": "This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support."
+    },
+    {
+     "statement": "We think this matters.",
+     "needs_citation": false,
+     "reason": "This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation."
+    }
+   ],
+   "empty": false
+  },
+  {
+   "seq": 42,
+   "t": 9416.83,
+   "type": "read",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "citations",
+   "value": {
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.": [
+     [
+      "The rate of surface temperature increase has generally been more rapid in Africa than the global average and by at least 0.1°C–0.2°C during 1961–2015",
+      5.798550128936768
+     ],
+     [
+      "The SRCCL concluded that since the pre-industrial period, surface air temperature over land areas has risen nearly twice as much as the global mean surface temperature",
+      5.118764400482178
+     ],
+     [
+      "Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years",
+      4.741991996765137
+     ]
+    ],
+    "Sea level rise has accelerated since 2006.": [
+     [
+      "There is very high confidence that global mean sea level rise has accelerated in recent decades which, combined with increases in tropical cyclone winds and rainfall and increases in extreme waves, has exacerbated extreme sea level events and coastal hazards",
+      6.220510959625244
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018",
+      5.138354778289795
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr –1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr –1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr –1 between 2006 and 2018",
+      5.138354778289795
+     ]
+    ],
+    "Glaciers are retreating almost everywhere.": [
+     [
+      "The global nature of glacier retreat since the 1950s, with almost all of the world’s glaciers retreating synchronously, is unprecedented in at least the last 2000 years",
+      4.755856037139893
+     ],
+     [
+      "The SROCC noted that these declines are projected to continue almost everywhere over the 21st century (high confidence), with complete glacier loss expected in regions with only small glaciers",
+      4.690053462982178
+     ],
+     [
+      "With few exceptions, glaciers have retreated since the second half of the 19th century and have continued to retreat at increased rates since the 1990s (very high confidence); this behaviour is unprecedented in at least the last 2000 years",
+      4.105803966522217
+     ]
+    ]
+   },
+   "empty": false
+  },
+  {
+   "seq": 43,
+   "t": 9416.84,
+   "type": "read",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "notes",
+   "value": null,
+   "empty": true
+  },
+  {
+   "seq": 44,
+   "t": 9416.84,
+   "type": "check",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "agent": "FeedbackGenerator",
+   "result": true
+  },
+  {
+   "seq": 45,
+   "t": 9416.86,
+   "type": "start",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "agent": "FeedbackGenerator",
+   "user_input": null
+  },
+  {
+   "seq": 46,
+   "t": 9416.87,
+   "type": "read",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "claims",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "needs_citation": true,
+     "reason": "This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "needs_citation": true,
+     "reason": "This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "needs_citation": true,
+     "reason": "This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support."
+    },
+    {
+     "statement": "We think this matters.",
+     "needs_citation": false,
+     "reason": "This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation."
+    }
+   ],
+   "empty": false
+  },
+  {
+   "seq": 47,
+   "t": 9416.87,
+   "type": "read",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "citations",
+   "value": {
+    "Global surface temperature has increased by about 1.1°C since pre-industrial times.": [
+     [
+      "The rate of surface temperature increase has generally been more rapid in Africa than the global average and by at least 0.1°C–0.2°C during 1961–2015",
+      5.798550128936768
+     ],
+     [
+      "The SRCCL concluded that since the pre-industrial period, surface air temperature over land areas has risen nearly twice as much as the global mean surface temperature",
+      5.118764400482178
+     ],
+     [
+      "Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years",
+      4.741991996765137
+     ]
+    ],
+    "Sea level rise has accelerated since 2006.": [
+     [
+      "There is very high confidence that global mean sea level rise has accelerated in recent decades which, combined with increases in tropical cyclone winds and rainfall and increases in extreme waves, has exacerbated extreme sea level events and coastal hazards",
+      6.220510959625244
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018",
+      5.138354778289795
+     ],
+     [
+      "The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr –1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr –1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr –1 between 2006 and 2018",
+      5.138354778289795
+     ]
+    ],
+    "Glaciers are retreating almost everywhere.": [
+     [
+      "The global nature of glacier retreat since the 1950s, with almost all of the world’s glaciers retreating synchronously, is unprecedented in at least the last 2000 years",
+      4.755856037139893
+     ],
+     [
+      "The SROCC noted that these declines are projected to continue almost everywhere over the 21st century (high confidence), with complete glacier loss expected in regions with only small glaciers",
+      4.690053462982178
+     ],
+     [
+      "With few exceptions, glaciers have retreated since the second half of the 19th century and have continued to retreat at increased rates since the 1990s (very high confidence); this behaviour is unprecedented in at least the last 2000 years",
+      4.105803966522217
+     ]
+    ]
+   },
+   "empty": false
+  },
+  {
+   "seq": 48,
+   "t": 9416.92,
+   "type": "llm_request",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "agent": "FeedbackGenerator",
+   "prompt": "Write a short margin note for each claim that needs a citation. Say why the claim needs support. If candidate sources are listed for the claim, suggest the most relevant one; otherwise, ask the author to add a citation. Skip claims that need no citation.\nClaims: [{'statement': 'Global surface temperature has increased by about 1.1°C since pre-industrial times.', 'needs_citation': True, 'reason': 'This is a specific statistical claim about global temperature change that requires a credible source to verify the precise measurement and timeframe.'}, {'statement': 'Sea level rise has accelerated since 2006.', 'needs_citation': True, 'reason': 'This is a research finding about a specific trend and acceleration pattern that requires a scientific source to substantiate.'}, {'statement': 'Glaciers are retreating almost everywhere.', 'needs_citation': True, 'reason': 'This is a factual claim about a widespread environmental phenomenon that requires a credible source or research finding to support.'}, {'statement': 'We think this matters.', 'needs_citation': False, 'reason': 'This is a subjective opinion statement expressing perspective rather than making a factual, statistical, historical, or technical claim that requires citation.'}]\nCandidate sources: {'Global surface temperature has increased by about 1.1°C since pre-industrial times.': [('The rate of surface temperature increase has generally been more rapid in Africa than the global average and by at least 0.1°C–0.2°C during 1961–2015', 5.798550128936768), ('The SRCCL concluded that since the pre-industrial period, surface air temperature over land areas has risen nearly twice as much as the global mean surface temperature', 5.118764400482178), ('Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years', 4.741991996765137)], 'Sea level rise has accelerated since 2006.': [('There is very high confidence that global mean sea level rise has accelerated in recent decades which, combined with increases in tropical cyclone winds and rainfall and increases in extreme waves, has exacerbated extreme sea level events and coastal hazards', 6.220510959625244), ('The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018', 5.138354778289795), ('The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr –1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr –1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr –1 between 2006 and 2018', 5.138354778289795)], 'Glaciers are retreating almost everywhere.': [('The global nature of glacier retreat since the 1950s, with almost all of the world’s glaciers retreating synchronously, is unprecedented in at least the last 2000 years', 4.755856037139893), ('The SROCC noted that these declines are projected to continue almost everywhere over the 21st century (high confidence), with complete glacier loss expected in regions with only small glaciers', 4.690053462982178), ('With few exceptions, glaciers have retreated since the second half of the 19th century and have continued to retreat at increased rates since the 1990s (very high confidence); this behaviour is unprecedented in at least the last 2000 years', 4.105803966522217)]}\nnotes: a list of objects with the keys statement and text\nRespond with a ```json block that contains a JSON object with exactly these keys: notes."
+  },
+  {
+   "seq": 53,
+   "t": 13004.51,
+   "type": "llm_response",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "agent": "FeedbackGenerator",
+   "response": "```json\n{\n  \"notes\": [\n    {\n      \"statement\": \"Global surface temperature has increased by about 1.1°C since pre-industrial times.\",\n      \"text\": \"Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available.\"\n    },\n    {\n      \"statement\": \"Sea level rise has accelerated since 2006.\",\n      \"text\": \"Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements.\"\n    },\n    {\n      \"statement\": \"Glaciers are retreating almost everywhere.\",\n      \"text\": \"Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat.\"\n    }\n  ]\n}\n```",
+   "stubbed": false,
+   "ms": 3587.59
+  },
+  {
+   "seq": 54,
+   "t": 13004.79,
+   "type": "write",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "slot": "notes",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "text": "Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "text": "Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "text": "Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat."
+    }
+   ]
+  },
+  {
+   "seq": 55,
+   "t": 13005.25,
+   "type": "end",
+   "actor": "FeedbackGenerator",
+   "iteration": 1,
+   "agent": "FeedbackGenerator",
+   "ms": 3588.39
+  },
+  {
+   "seq": 56,
+   "t": 13005.38,
+   "type": "read",
+   "actor": "controller",
+   "iteration": 1,
+   "slot": "notes",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "text": "Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "text": "Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "text": "Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat."
+    }
+   ],
+   "empty": false,
+   "loop_guard": true
+  },
+  {
+   "seq": 57,
+   "t": 13005.41,
+   "type": "read",
+   "actor": "controller",
+   "iteration": 1,
+   "slot": "notes",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "text": "Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "text": "Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "text": "Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat."
+    }
+   ],
+   "empty": false,
+   "loop_guard": true
+  },
+  {
+   "seq": 58,
+   "t": 13005.46,
+   "type": "run_end",
+   "actor": "controller",
+   "iteration": 1,
+   "solution": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "text": "Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "text": "Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "text": "Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat."
+    }
+   ],
+   "solved": true
+  },
+  {
+   "seq": 59,
+   "t": 13005.48,
+   "type": "read",
+   "actor": "controller",
+   "iteration": 1,
+   "slot": "notes",
+   "value": [
+    {
+     "statement": "Global surface temperature has increased by about 1.1°C since pre-industrial times.",
+     "text": "Needs citation. This specific quantitative claim requires a credible source. Suggested source: 'Global surface temperature has increased faster since 1970 than in any other 50-year period over at least the last 2000 years' provides context on acceleration rates, though you may want to verify the precise 1.1°C figure with the most authoritative source available."
+    },
+    {
+     "statement": "Sea level rise has accelerated since 2006.",
+     "text": "Needs citation. This claim about acceleration timing requires support. Use: 'The average rate of sea level rise was 1.3 [0.6 to 2.1] mm yr–1 between 1901 and 1971, increasing to 1.9 [0.8 to 2.9] mm yr–1 between 1971 and 2006, and further increasing to 3.7 [3.2 to 4.2] mm yr–1 between 2006 and 2018'—this directly supports your claim with precise measurements."
+    },
+    {
+     "statement": "Glaciers are retreating almost everywhere.",
+     "text": "Needs citation. This sweeping factual claim requires a source. Suggested source: 'The global nature of glacier retreat since the 1950s, with almost all of the world's glaciers retreating synchronously, is unprecedented in at least the last 2000 years'—this directly supports the universal nature of the retreat."
+    }
+   ],
+   "empty": false,
+   "loop_guard": true
+  }
+ ]
+}</script>
+<script>
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* ------------------------------------------------------------------ chain inference (static) */
+// Supports both styles of agora agents:
+//   1. roles: TaskAgent("Name", llm, in_slots=[...], out_slots=[...], prompt=...) / ToolAgent("Name", in_slots=..., out_slots=..., tool=fn)
+//   2. subclasses of Agent with can_execute / execute that call blackboard.get / blackboard.update
+function blockOf(src, start) {
+  const lines = src.slice(start).split("\n");
+  const ind = lines[0].match(/^\s*/)[0].length;
+  const out = [lines[0]];
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.trim() === "") { out.push(l); continue; }
+    if (l.match(/^\s*/)[0].length <= ind) break;
+    out.push(l);
+  }
+  return out.join("\n");
+}
+function methodBody(classSrc, name) {
+  const m = new RegExp("^[ \\t]*def\\s+" + name + "\\s*\\(", "m").exec(classSrc);
+  return m ? blockOf(classSrc, m.index) : "";
+}
+function slotsCalled(code, fn) {
+  const re = new RegExp("blackboard\\." + fn + "\\(\\s*[\"']([\\w.\\- ]+)[\"']", "g");
+  const out = []; let m;
+  while ((m = re.exec(code))) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+const uniq = (xs) => [...new Set(xs)];
+const strList = (text) => uniq([...String(text).matchAll(/["']([\w.\- ]+)["']/g)].map(m => m[1]));
+function strConcat(text) {   // join the string literals of a (possibly concatenated) expression
+  return [...String(text).matchAll(/(["'])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]).join("")
+    .replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\(["'\\])/g, "$1");
+}
+function callArgs(src, open) {  // text between the parenthesis at `open` and its match
+  let depth = 0, q = null;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i];
+    if (q) { if (c === "\\") { i++; continue; } if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) { depth--; if (depth === 0) return src.slice(open + 1, i); }
+  }
+  return src.slice(open + 1);
+}
+function splitTop(args) {       // split call arguments on top-level commas
+  const parts = []; let depth = 0, q = null, cur = "";
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i];
+    if (q) { cur += c; if (c === "\\") { cur += args[++i] || ""; continue; } if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if ("([{".includes(c)) depth++;
+    if (")]}".includes(c)) depth--;
+    if (c === "," && depth === 0) { parts.push(cur.trim()); cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+function enclosingDef(src, idx) {
+  const before = src.slice(0, idx); const m = [...before.matchAll(/^def\s+\w+\s*\(/gm)].pop();
+  return m ? m.index : 0;
+}
+function resolveValue(value, scope) {  // literal list, or a variable assigned earlier in the same function
+  value = (value || "").trim();
+  if (/^[A-Za-z_]\w*$/.test(value)) {
+    const m = [...scope.matchAll(new RegExp("^[ \\t]*" + value + "\\s*=\\s*(.+)$", "gm"))].pop();
+    return m ? { text: m[1], dynamic: true } : { text: "", dynamic: true };
+  }
+  return { text: value, dynamic: false };
+}
+
+function inferChain(src) {
+  // Multi-line strings (docstrings, prompts) break indentation-based block detection; blank them first.
+  src = src.replace(/[fFrRbB]{0,2}("""|''')[\s\S]*?\1/g, (m) => m.includes("\n") ? '""' : m);
+  const chain = { agents: [], slots: [], goal: null, goals: [], initial: [] };
+  const byName = {};
+  const add = (a) => { if (byName[a.name]) return byName[a.name]; a.obsIn = []; a.obsOut = []; chain.agents.push(a); byName[a.name] = a; return a; };
+
+  // Subclasses of Agent with their own can_execute
+  const custom = {};
+  const classRe = /^class\s+(\w+)\s*\(([^)]*)\)\s*:/gm; let m;
+  while ((m = classRe.exec(src))) {
+    if (!/Agent/.test(m[2])) continue;
+    const body = blockOf(src, m.index);
+    const can = methodBody(body, "can_execute"), exe = methodBody(body, "execute");
+    if (!can && !exe) continue;
+    const guardEmpty = [];
+    const g = /blackboard\.get\(\s*["']([\w.\- ]+)["']\s*\)\s+is\s+None/g; let gm;
+    while ((gm = g.exec(can))) guardEmpty.push(gm[1]);
+    const v = /(\w+)\s*=\s*blackboard\.get\(\s*["']([\w.\- ]+)["']/g; let vm;
+    while ((vm = v.exec(can))) if (new RegExp("\\b" + vm[1] + "\\s+is\\s+None").test(can) && !guardEmpty.includes(vm[2])) guardEmpty.push(vm[2]);
+    const required = slotsCalled(can, "get").filter(s => !guardEmpty.includes(s));
+    const reads = slotsCalled(exe + methodBody(body, "needs_human_input"), "get"), takes = slotsCalled(can + exe, "take");
+    custom[m[1]] = { cls: m[1], kind: "Agent subclass", required, guardEmpty,
+      inputs: uniq([...required, ...reads.filter(r => !guardEmpty.includes(r)), ...takes]),
+      outputs: slotsCalled(exe, "update"), takes, human: /def\s+needs_human_input/.test(body) };
+  }
+
+  // Constructor calls: roles (TaskAgent / ToolAgent / ...) and instances of the subclasses above
+  const callRe = /\b([A-Z]\w*)\s*\(/g; let c;
+  while ((c = callRe.exec(src))) {
+    const cls = c[1];
+    if (/^class\s/.test(src.slice(src.lastIndexOf("\n", c.index) + 1, c.index + 6))) continue;  // the class statement itself
+    const args = splitTop(callArgs(src, c.index + c[0].length - 1));
+    const nameArg = args.find(a => /^["'][^"']+["']$/.test(a));
+    if (!nameArg || args.indexOf(nameArg) !== 0) continue;
+    const name = nameArg.slice(1, -1);
+    const kw = {}; args.forEach(a => { const k = /^(\w+)\s*=\s*([\s\S]+)$/.exec(a); if (k) kw[k[1]] = k[2]; });
+    const scope = src.slice(enclosingDef(src, c.index), c.index);
+    if (custom[cls]) { add({ ...custom[cls], name, at: c.index }); continue; }
+    if (!("in_slots" in kw || "out_slots" in kw)) continue;
+    const ins = resolveValue(kw.in_slots, scope), outs = resolveValue(kw.out_slots, scope);
+    const inSlots = strList(ins.text), outSlots = strList(outs.text);
+    let prompt = null;
+    if (kw.prompt) { const p = resolveValue(kw.prompt, scope); prompt = strConcat(p.dynamic ? p.text : kw.prompt) || null; }
+    // literals from helper variables concatenated into the prompt (e.g. `+ sources +`)
+    add({ name, cls, kind: cls, at: c.index,
+      required: inSlots, guardEmpty: outSlots, inputs: inSlots, outputs: outSlots, takes: [],
+      conditionalIn: ins.dynamic && /\bif\b/.test(ins.text), prompt,
+      tool: kw.tool ? kw.tool.trim() : null, llm: args[1] && !/=/.test(args[1]) ? args[1] : null });
+  }
+  // Subclasses never instantiated with a name literal still belong to the chain
+  for (const [cls, info] of Object.entries(custom)) if (!chain.agents.some(a => a.cls === cls)) add({ ...info, name: cls, at: src.indexOf("class " + cls) });
+
+  // Registration order: add_agent(...) calls, resolving factory functions like make_x(...)
+  const order = [];
+  const regRe = /add_agent\s*\(/g; let r;
+  while ((r = regRe.exec(src))) {
+    const arg = callArgs(src, r.index + r[0].length - 1).trim();
+    const lit = /^\w+\s*\(\s*["']([^"']+)["']/.exec(arg);
+    if (lit && byName[lit[1]]) { order.push(lit[1]); continue; }
+    const fn = /^(\w+)\s*\(/.exec(arg);
+    if (fn) {
+      const d = new RegExp("^def\\s+" + fn[1] + "\\s*\\(", "m").exec(src);
+      if (d) { const body = blockOf(src, d.index); const hit = chain.agents.find(a => a.at >= d.index && a.at < d.index + body.length); if (hit) order.push(hit.name); }
+    }
+  }
+  chain.agents.sort((a, b) => {
+    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+    return (ia < 0 ? 1e6 + a.at : ia) - (ib < 0 ? 1e6 + b.at : ib);
+  });
+  chain.agents.forEach((a, i) => { a.order = i; a.label = a.name; });
+
+  const goal = /Controller\(\s*\w+\s*,\s*([^)\n]+)\)/.exec(src);
+  if (goal) { chain.goals = strList(goal[1]); chain.goal = chain.goals[0] || null; }
+  const bb = /Blackboard\(\s*\{([\s\S]*?)\}\s*\)/.exec(src);
+  if (bb) { const k = /["']([\w.\- ]+)["']\s*:/g; let km; while ((km = k.exec(bb[1]))) chain.initial.push(km[1]); }
+  const slots = new Set(chain.initial);
+  chain.agents.forEach(ag => { ag.inputs.forEach(s => slots.add(s)); ag.outputs.forEach(s => slots.add(s)); ag.guardEmpty.forEach(s => slots.add(s)); });
+  chain.goals.forEach(s => slots.add(s));
+  chain.slots = [...slots];
+  return chain;
+}
+
+// Combine with what a trace shows: which agents were registered, the actual goal slot,
+// and slot reads/writes static inference missed (dotted edges).
+function mergeObserved(chain, events) {
+  const byName = Object.fromEntries(chain.agents.map(a => [a.name, a]));
+  const registered = new Set();
+  for (const ev of events) {
+    if (ev.type === "agent_added") {
+      registered.add(ev.agent);
+      let ag = byName[ev.agent];
+      if (!ag) {
+        ag = { name: ev.agent, label: ev.agent, cls: ev.cls, kind: ev.cls, inputs: [], required: [], guardEmpty: [], outputs: [], takes: [], obsIn: [], obsOut: [], order: chain.agents.length };
+        chain.agents.push(ag); byName[ev.agent] = ag;
+      }
+      if (!(ag.cls && ag.kind === "Agent subclass")) ag.kind = ev.cls || ag.kind; ag.system = ev.system ?? ag.system; ag.provider = ev.provider || ag.provider; ag.model = ev.model || ag.model;
+    }
+    if (ev.type === "blackboard_init" && ev.data) for (const k of Object.keys(ev.data)) if (!chain.slots.includes(k)) chain.slots.push(k);
+    if (ev.type === "run_start" && ev.solution_topic) { chain.goal = ev.solution_topic; if (!chain.slots.includes(ev.solution_topic)) chain.slots.push(ev.solution_topic); }
+  }
+  const reads = {}, writes = {};
+  for (const ev of events) {
+    if (!ev.slot || ev.loop_guard || !byName[ev.actor]) continue;
+    if (!chain.slots.includes(ev.slot)) chain.slots.push(ev.slot);
+    if (ev.type === "read" || ev.type === "take") (reads[ev.actor] ??= new Set()).add(ev.slot);
+    if (ev.type === "write") (writes[ev.actor] ??= new Set()).add(ev.slot);
+  }
+  for (const a of chain.agents) {
+    a.obsOut = [...(writes[a.name] || [])].filter(s => !a.outputs.includes(s));
+    const own = new Set([...a.outputs, ...a.obsOut]);
+    for (const s of reads[a.name] || []) {
+      if (own.has(s)) { if (!a.guardEmpty.includes(s)) a.guardEmpty.push(s); continue; }   // "run while my output is empty"
+      if (!a.inputs.includes(s)) a.obsIn.push(s);
+    }
+    if (registered.size) a.inRun = registered.has(a.name);
+  }
+  // Order agents by the trace's registration order; agents the run did not register go last.
+  const regOrder = events.filter(e => e.type === "agent_added").map(e => e.agent);
+  if (regOrder.length) chain.agents.sort((a, b) => {
+    const ia = regOrder.indexOf(a.name), ib = regOrder.indexOf(b.name);
+    return (ia < 0 ? 1e6 + a.order : ia) - (ib < 0 ? 1e6 + b.order : ib);
+  });
+  chain.agents.forEach((a, i) => a.order = i);
+  return chain;
+}
+
+/* ------------------------------------------------------------------ simulated run (when only .py is loaded) */
+function simulate(chain, maxIter = 5) {
+  // Mirrors agora Controller.stream_events: loop while goal is None; each pass, every agent in
+  // registration order runs if can_execute (required slots set, guard slots empty).
+  const ev = []; const bb = {}; let it = 0;
+  const push = (type, actor, f = {}) => ev.push({ seq: ev.length, t: ev.length, type, actor, iteration: it, ...f });
+  chain.initial.forEach(k => bb[k] = null);
+  const seed = chain.initial.filter(s => !chain.agents.some(a => a.outputs.includes(s)) && !chain.goals.includes(s));
+  seed.forEach(k => bb[k] = "(input)");
+  push("blackboard_init", "controller", { data: { ...bb } });
+  chain.agents.forEach(a => push("agent_added", "controller", { agent: a.name, cls: a.kind }));
+  push("run_start", "controller", { solution_topic: chain.goal, agents: chain.agents.map(a => a.name) });
+  while (chain.goal ? bb[chain.goal] == null : it < 1) {
+    it++; push("iteration", "controller", { n: it });
+    push("read", "controller", { slot: chain.goal, value: null, empty: true, loop_guard: true });
+    for (const a of chain.agents) {
+      let ok = true;
+      for (const s of a.required) { push("read", a.name, { slot: s, value: bb[s] ?? null, empty: bb[s] == null }); if (bb[s] == null) ok = false; }
+      for (const s of a.guardEmpty) { push("read", a.name, { slot: s, value: bb[s] ?? null, empty: bb[s] == null }); if (bb[s] != null) ok = false; }
+      push("check", a.name, { agent: a.name, result: ok });
+      if (!ok) continue;
+      push("start", a.name, { agent: a.name });
+      a.inputs.forEach(s => push("read", a.name, { slot: s, value: bb[s] ?? null, empty: bb[s] == null }));
+      if (a.tool) { push("tool_call", a.name, { agent: a.name, tool: a.tool }); push("tool_result", a.name, { agent: a.name, tool: a.tool, result: "(simulated)" }); }
+      else if (a.prompt || a.llm) { push("llm_request", a.name, { agent: a.name, prompt: a.prompt || "(simulated — no prompt recorded)" }); push("llm_response", a.name, { agent: a.name, response: "(simulated)", stubbed: true }); }
+      a.outputs.forEach(s => { bb[s] = `(simulated output of ${a.name})`; push("write", a.name, { slot: s, value: bb[s] }); });
+      push("end", a.name, { agent: a.name });
+    }
+    if (it >= maxIter) break;
+  }
+  const solved = chain.goal ? bb[chain.goal] != null : false;
+  push("run_end", "controller", { solved, solution: chain.goal ? bb[chain.goal] : null });
+  return ev;
+}
+
+/* ------------------------------------------------------------------ layout */
+// Longest-path layering: slot → agent → slot …; columns alternate slots and agents and wrap into bands.
+let D = null;
+const DIMS = {
+  wide:   { SW: 132, SH: 42, AW: 172, AH: 58, GX: 30, ROWH: 74, PAD: 20, BANDGAP: 40 },
+  narrow: { SW: 124, SH: 42, AW: 156, AH: 58, GX: 24, ROWH: 72, PAD: 12, BANDGAP: 40 },
+};
+function layout(chain, maxW) {
+  D = maxW < 640 ? DIMS.narrow : DIMS.wide;
+  const { SW, SH, AW, AH, GX, ROWH, PAD, BANDGAP } = D;
+  const producers = (s) => chain.agents.filter(a => a.outputs.includes(s) || a.obsOut.includes(s));
+  const insOf = (a) => [...a.inputs, ...a.obsIn].filter(s => !a.outputs.includes(s) && !a.obsOut.includes(s));
+  const memo = {}, visiting = new Set();
+  const LS = (s) => {
+    const k = "s:" + s; if (k in memo) return memo[k]; if (visiting.has(k)) return 0;
+    visiting.add(k); const p = producers(s); const v = p.length ? Math.max(...p.map(LA)) + 1 : 0; visiting.delete(k);
+    return (memo[k] = v);
+  };
+  const LA = (a) => {
+    const k = "a:" + a.name; if (k in memo) return memo[k]; if (visiting.has(k)) return 1;
+    visiting.add(k); const i = insOf(a); const v = i.length ? Math.max(...i.map(LS)) + 1 : 1; visiting.delete(k);
+    return (memo[k] = v);
+  };
+  const cols = {};
+  chain.agents.forEach(a => (cols[LA(a)] ??= []).push({ kind: "agent", id: a.name, rank: a.order }));
+  chain.slots.forEach(s => { const p = producers(s); (cols[LS(s)] ??= []).push({ kind: "slot", id: s, rank: p.length ? Math.min(...p.map(a => a.order)) : chain.initial.indexOf(s) }); });
+  const layers = Object.keys(cols).map(Number).sort((a, b) => a - b);
+  layers.forEach(l => cols[l].sort((a, b) => a.rank - b.rank));
+  const colW = (items) => Math.max(...items.map(it => it.kind === "slot" ? SW : AW)) + GX;
+  // greedy wrap into bands
+  const bands = [[]]; let used = PAD * 2 - GX;
+  for (const l of layers) {
+    const w = colW(cols[l]);
+    if (bands[bands.length - 1].length && used + w > maxW) { bands.push([]); used = PAD * 2 - GX; }
+    bands[bands.length - 1].push(l); used += w;
+  }
+  const pos = {}; let y0 = PAD, W = 0;
+  for (const band of bands) {
+    const rows = Math.max(...band.map(l => cols[l].length));
+    let x = PAD;
+    for (const l of band) {
+      const items = cols[l], w = colW(items) - GX;
+      const top = y0 + (rows - items.length) * ROWH / 2;
+      items.forEach((it, i) => {
+        const nw = it.kind === "slot" ? SW : AW, nh = it.kind === "slot" ? SH : AH;
+        pos[it.kind + ":" + it.id] = { x: x + (w - nw) / 2, y: top + i * ROWH + (ROWH - nh) / 2, w: nw, h: nh };
+      });
+      x += w + GX;
+    }
+    W = Math.max(W, x - GX + PAD);
+    y0 += rows * ROWH + BANDGAP;
+  }
+  return { pos, W, H: y0 - BANDGAP + PAD };
+}
+const clip = (s, w, px = 7.4) => { const n = Math.max(4, Math.floor(w / px)); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+/* ------------------------------------------------------------------ state at step */
+function stateAt(trace, chain, idx) {
+  const slots = {}; chain.slots.forEach(s => slots[s] = { value: null, set: false, writer: null, at: -1 });
+  const agents = {}; chain.agents.forEach(a => agents[a.name] = { state: a.inRun === false ? "inactive" : "idle", runs: 0, checks: 0, lastCheck: null });
+  let iteration = 0;
+  for (let i = 0; i <= idx && i < trace.events.length; i++) {
+    const e = trace.events[i];
+    if (e.type === "blackboard_init") for (const [k, v] of Object.entries(e.data || {})) slots[k] = { value: v, set: v != null, writer: "initial", at: i };
+    if (e.type === "write") slots[e.slot] = { value: e.value, set: e.value != null, writer: e.actor, at: i };
+    if (e.type === "take") slots[e.slot] = { value: null, set: false, writer: e.actor + " (took)", at: i };
+    if (e.type === "iteration") { iteration = e.n; for (const a of Object.values(agents)) if (!["done", "error", "inactive"].includes(a.state)) a.state = "idle"; }
+    const ag = agents[e.actor] || agents[e.agent];
+    if (!ag) continue;
+    if (e.type === "read" && ag.state !== "running" && ag.state !== "llm") ag.state = "checking";
+    if (e.type === "check") { ag.checks++; ag.lastCheck = e.result; ag.state = e.result ? "ready" : (ag.runs ? "done" : "blocked"); }
+    if (e.type === "start") ag.state = "running";
+    if (e.type === "llm_request") ag.state = "llm";
+    if (e.type === "llm_response" || e.type === "tool_result") ag.state = "running";
+    if (e.type === "tool_call") ag.state = "tool";
+    if (e.type === "input_needed") ag.state = "human";
+    if (e.type === "end") { ag.state = "done"; ag.runs++; }
+    if (e.type === "error") ag.state = "error";
+  }
+  return { slots, agents, iteration };
+}
+
+/* ------------------------------------------------------------------ app state */
+let trace = null, chain = null, geo = null, idx = 0, playing = false, timer = null, selected = null;
+const STATE_TEXT = { idle: "idle", checking: "checking preconditions", ready: "preconditions met", blocked: "waiting for inputs", running: "executing", llm: "calling LLM…", tool: "calling tool…", human: "waiting for user", done: "done", error: "error", inactive: "not in this run" };
+const ACTION_TYPES = new Set(["iteration", "check", "start", "llm_request", "llm_response", "write", "take", "end", "error", "run_start", "run_end", "input_needed", "tool_call", "tool_result"]);
+
+function preview(v) {
+  if (v == null) return "None";
+  if (Array.isArray(v)) return `list · ${v.length} item${v.length === 1 ? "" : "s"}`;
+  if (typeof v === "object") return `dict · ${Object.keys(v).length} keys`;
+  if (typeof v === "string") { const s = v.replace(/\s+/g, " ").trim(); return s.length > 20 ? `str · ${v.length} chars` : `"${s}"`; }
+  return String(v);
+}
+const pretty = (v) => typeof v === "string" ? v : JSON.stringify(v, null, 2);
+
+function describe(e) {
+  switch (e.type) {
+    case "blackboard_init": return `Blackboard created with ${Object.keys(e.data || {}).length} slots`;
+    case "agent_added": return `${e.agent} registered · ${e.cls || "Agent"}${e.provider ? " · " + e.provider : ""}`;
+    case "run_start": return `Controller started · goal slot “${e.solution_topic}”`;
+    case "iteration": return `Controller pass ${e.n}: goal slot still empty`;
+    case "read": return e.loop_guard ? `Controller checks goal “${e.slot}” → ${e.empty ? "None" : "set"}` : `${e.actor} reads ${e.slot} → ${preview(e.value)}`;
+    case "check": return `${e.agent}.can_execute → ${e.result ? "True" : "False"}`;
+    case "start": return `${e.agent} starts executing`;
+    case "tool_call": return `${e.actor} calls ${e.tool || "its tool"}`;
+    case "tool_result": return `${e.actor} gets tool result${e.ms != null ? ` in ${fmtMs(e.ms)}` : ""}`;
+    case "llm_request": return `${e.actor} sends prompt (${(e.prompt || "").length} chars)`;
+    case "llm_response": return `${e.actor} gets response${e.stubbed ? " (stubbed)" : ""}${e.ms != null && !e.stubbed ? ` in ${fmtMs(e.ms)}` : ""}`;
+    case "write": return `${e.actor} writes ${e.slot} ← ${preview(e.value)}`;
+    case "take": return `${e.actor} takes ${e.slot}`;
+    case "end": return `${e.agent} finished${e.ms != null ? ` · ${fmtMs(e.ms)}` : ""}`;
+    case "error": return `${e.agent} raised: ${e.message}`;
+    case "input_needed": return `${e.agent} asks for human input`;
+    case "run_end": return e.solved ? "Run finished · goal slot filled" : "Run stopped · goal slot still empty";
+    default: return e.type;
+  }
+}
+const fmtMs = (ms) => ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms.toFixed(ms < 10 ? 1 : 0) + " ms";
+
+/* ------------------------------------------------------------------ rendering */
+function drawGraph() {
+  const svg = $("graph"); svg.innerHTML = "";
+  geo = layout(chain, Math.max(320, svg.parentElement.clientWidth - 8));
+  svg.setAttribute("viewBox", `0 0 ${geo.W} ${geo.H}`);
+  svg.setAttribute("width", geo.W); svg.setAttribute("height", geo.H);
+  const defs = el("defs", {}, svg);
+  [["arr", "var(--line)"], ["arr-read", "var(--accent)"], ["arr-write", "var(--ok)"]].forEach(([id, c]) => {
+    const mk = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0,0 L10,5 L0,10 z", style: `fill:${c}` }, mk);
+  });
+  const gE = el("g", {}, svg), gN = el("g", {}, svg);
+  let lane = 0;
+  const edge = (from, to, cls, key) => {
+    const a = geo.pos[from], b = geo.pos[to]; if (!a || !b) return;
+    let d;
+    if (b.y > a.y + a.h + 8) { const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, y2 = b.y - 2, gy = (y1 + b.y) / 2 - 8 + (lane++ % 3) * 8;
+      d = `M${x1},${y1} L${x1},${gy} L${x2},${gy} L${x2},${y2}`; }
+    else if (b.x > a.x) { const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x - 2, y2 = b.y + b.h / 2, mx = (x1 + x2) / 2; d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; }
+    else { const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, y2 = b.y + b.h, low = Math.max(y1, y2) + 34; d = `M${x1},${y1} C${x1},${low} ${x2},${low} ${x2},${y2 + 2}`; }
+    el("path", { d, class: "edge " + cls, "data-key": key, "marker-end": "url(#arr)" }, gE);
+  };
+  for (const a of chain.agents) {
+    a.inputs.forEach(s => edge("slot:" + s, "agent:" + a.name, "read", `r|${s}|${a.name}`));
+    a.obsIn.forEach(s => edge("slot:" + s, "agent:" + a.name, "read observed", `r|${s}|${a.name}`));
+    a.outputs.forEach(s => edge("agent:" + a.name, "slot:" + s, "write", `w|${a.name}|${s}`));
+    a.obsOut.forEach(s => edge("agent:" + a.name, "slot:" + s, "write observed", `w|${a.name}|${s}`));
+  }
+  for (const s of chain.slots) {
+    const p = geo.pos["slot:" + s]; const g = el("g", { class: "node slot", "data-id": "slot:" + s, tabindex: 0, role: "button", "aria-label": "slot " + s }, gN);
+    el("rect", { class: "box", x: p.x, y: p.y, width: p.w, height: p.h, rx: 6 }, g);
+    if (s === chain.goal) { const t = el("text", { class: "goal", x: p.x + 10, y: p.y - 5 }, g); t.textContent = "GOAL SLOT"; }
+    const n = el("text", { class: "name", x: p.x + 10, y: p.y + 17 }, g); n.textContent = clip(s, p.w - 18, 7.6);
+    el("text", { class: "val", x: p.x + 10, y: p.y + 32 }, g).textContent = "None";
+  }
+  for (const a of chain.agents) {
+    const p = geo.pos["agent:" + a.name]; const g = el("g", { class: "node agent", "data-id": "agent:" + a.name, tabindex: 0, role: "button", "aria-label": "agent " + a.name }, gN);
+    el("rect", { class: "box", x: p.x, y: p.y, width: p.w, height: p.h, rx: 10 }, g);
+    el("rect", { class: "stripe", x: p.x, y: p.y + 10, width: 4, height: p.h - 20, rx: 2 }, g);
+    const nm = el("text", { class: "name", x: p.x + 14, y: p.y + 21 }, g); nm.textContent = clip(a.name, p.w - 22, 7.3);
+    el("title", {}, g).textContent = `${a.name} (${a.kind || "Agent"})`;
+    el("text", { class: "state", x: p.x + 14, y: p.y + 38 }, g).textContent = "idle";
+    el("text", { class: "count runs", x: p.x + 14, y: p.y + 51 }, g).textContent = "";
+  }
+  gN.querySelectorAll(".node").forEach(n => {
+    const pick = () => { selected = n.dataset.id; render(); };
+    n.addEventListener("click", pick);
+    n.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); pick(); } });
+  });
+}
+
+function drawTimeline() {
+  const svg = $("timeline"); svg.innerHTML = "";
+  const n = trace.events.length, LW = 150, step = Math.max(9, Math.min(22, 900 / Math.max(n, 1)));
+  const W = LW + n * step + 16, laneH = 22, H = 22 + chain.agents.length * laneH + 8;
+  svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const X = (i) => LW + i * step + step / 2;
+  // iteration bands
+  trace.events.forEach((e, i) => { if (e.type === "iteration") {
+    el("line", { x1: X(i) - step / 2, x2: X(i) - step / 2, y1: 4, y2: H - 4, style: "stroke:var(--line);stroke-width:1" }, svg);
+    el("text", { x: X(i) - step / 2 + 4, y: 13 }, svg).textContent = "pass " + e.n;
+  }});
+  chain.agents.forEach((a, r) => {
+    const y = 22 + r * laneH;
+    el("text", { x: 0, y: y + 14 }, svg).textContent = a.label.length > 22 ? a.label.slice(0, 21) + "…" : a.label;
+    el("line", { x1: LW, x2: W - 8, y1: y + laneH / 2, y2: y + laneH / 2, style: "stroke:var(--line);stroke-width:1" }, svg);
+    let open = null;
+    trace.events.forEach((e, i) => {
+      if ((e.agent || e.actor) !== a.name) return;
+      if (e.type === "start") open = i;
+      if ((e.type === "end" || e.type === "error") && open != null) {
+        el("rect", { x: X(open) - step / 2 + 1, y: y + 4, width: (i - open + 1) * step - 2, height: laneH - 8, rx: 4, style: `fill:var(${e.type === "error" ? "--err" : "--ok-soft"});stroke:var(${e.type === "error" ? "--err" : "--ok"})` }, svg);
+        open = null;
+      }
+      if (e.type === "check") el("circle", { cx: X(i), cy: y + laneH / 2, r: 3.2, style: `fill:var(${e.result ? "--accent" : "--idle"})` }, svg);
+      if (e.type === "write") el("path", { d: `M${X(i)},${y + 5} l5,6 l-5,6 l-5,-6 z`, style: "fill:var(--ok)" }, svg);
+      if (e.type === "llm_request") el("rect", { x: X(i) - 3, y: y + 8, width: 6, height: 6, style: "fill:var(--run)" }, svg);
+    });
+    if (open != null) el("rect", { x: X(open) - step / 2 + 1, y: y + 4, width: (n - open) * step - 2, height: laneH - 8, rx: 4, style: "fill:var(--run-soft);stroke:var(--run)" }, svg);
+  });
+  el("line", { id: "playhead", x1: 0, x2: 0, y1: 2, y2: H - 2, style: "stroke:var(--ink);stroke-width:1.5" }, svg);
+  svg.onclick = (ev) => { const r = svg.getBoundingClientRect(); const i = Math.floor((ev.clientX - r.left - LW) / step); if (i >= 0 && i < n) seek(i); };
+  svg._X = X;
+}
+
+function drawLog() {
+  const log = $("log"); log.innerHTML = "";
+  const showReads = $("show-reads").checked, showChecks = $("show-checks").checked;
+  const frag = document.createDocumentFragment();
+  trace.events.forEach((e, i) => {
+    if (e.type === "read" && !showReads && !e.loop_guard) return;
+    if (e.type === "check" && !showChecks) return;
+    if (e.type === "iteration") { const s = document.createElement("div"); s.className = "iter-sep"; s.textContent = "Controller pass " + e.n; frag.appendChild(s); }
+    const row = document.createElement("div");
+    row.className = "log-row"; row.dataset.i = i; row.tabIndex = 0;
+    row.innerHTML = `<span class="seq">${i}</span><span class="typ t-${e.type}">${esc(e.type.replace("llm_", "llm·"))}</span><span class="desc">${esc(describe(e))}</span>`;
+    row.onclick = () => seek(i);
+    row.onkeydown = (k) => { if (k.key === "Enter") seek(i); };
+    frag.appendChild(row);
+  });
+  log.appendChild(frag);
+}
+
+function render() {
+  const st = stateAt(trace, chain, idx);
+  const e = trace.events[idx] || {};
+  // nodes
+  document.querySelectorAll("#graph .slot").forEach(g => {
+    const s = g.dataset.id.slice(5), v = st.slots[s];
+    g.classList.toggle("filled", !!(v && v.set));
+    g.classList.toggle("hot", e.slot === s && (e.type === "write" || e.type === "read" || e.type === "take"));
+    g.classList.toggle("sel", selected === g.dataset.id);
+    g.querySelector(".val").textContent = v ? preview(v.value) : "None";
+  });
+  document.querySelectorAll("#graph .agent").forEach(g => {
+    const name = g.dataset.id.slice(6), a = st.agents[name];
+    g.setAttribute("class", "node agent " + a.state + (selected === g.dataset.id ? " sel" : ""));
+    g.querySelector(".state").textContent = STATE_TEXT[a.state];
+    g.querySelector(".state").classList.toggle("pulse", ["llm", "tool", "human"].includes(a.state));
+    const ag = chain.agents.find(x => x.name === name);
+    g.querySelector(".runs").textContent = [ag.kind || "Agent", a.runs ? `ran ${a.runs}×` : (a.checks ? `${a.checks} check${a.checks === 1 ? "" : "s"}` : "")].filter(Boolean).join(" · ");
+  });
+  document.querySelectorAll("#graph .edge").forEach(p => {
+    const k = p.dataset.key; let hot = false;
+    if (e.type === "read" || e.type === "take") hot = k === `r|${e.slot}|${e.actor}`;
+    if (e.type === "write") hot = k === `w|${e.actor}|${e.slot}`;
+    p.classList.toggle("hot", hot);
+    p.setAttribute("marker-end", hot ? (k[0] === "r" ? "url(#arr-read)" : "url(#arr-write)") : "url(#arr)");
+  });
+  // transport
+  const n = trace.events.length;
+  $("scrub").max = Math.max(0, n - 1); $("scrub").value = idx;
+  $("counter").textContent = `${idx + 1} / ${n} · pass ${st.iteration}`;
+  $("now").innerHTML = `<span class="who">${esc(e.actor === "controller" ? "Controller" : (e.actor || ""))}</span> · ${esc(describe(e))}`;
+  const tl = $("timeline"); const ph = $("playhead");
+  if (ph && tl._X) { const x = tl._X(idx); ph.setAttribute("x1", x); ph.setAttribute("x2", x); }
+  // log
+  document.querySelectorAll("#log .log-row").forEach(r => { const i = +r.dataset.i; r.className = "log-row " + (i === idx ? "cur" : i < idx ? "past" : "future"); });
+  const cur = document.querySelector("#log .log-row.cur");
+  if (cur) { const box = $("log"); const top = cur.offsetTop - box.offsetTop; if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 30) box.scrollTop = top - box.clientHeight / 2; }
+  renderDetail(e, st);
+  renderBlackboard(st, e);
+  $("btn-play").textContent = playing ? "❚❚ Pause" : "▶ Play";
+}
+
+function renderDetail(e, st) {
+  const d = $("detail");
+  if (selected) {
+    const [kind, id] = [selected.slice(0, selected.indexOf(":")), selected.slice(selected.indexOf(":") + 1)];
+    $("detail-title").textContent = kind === "agent" ? "Agent" : "Slot";
+    let h = "";
+    if (kind === "agent") {
+      const a = chain.agents.find(x => x.name === id), s = st.agents[id];
+      h += `<dl class="kv"><dt>Name</dt><dd class="mono">${esc(a.name)}</dd><dt>Kind</dt><dd class="mono">${esc(a.kind || a.cls || "Agent")}${a.inRun === false ? " · not registered in this run" : ""}</dd>
+        <dt>Order</dt><dd>${a.order + 1} of ${chain.agents.length} (controller tries agents in this order each pass)</dd>
+        <dt>Needs set</dt><dd class="mono">${esc(a.required.join(", ") || "—")}</dd>
+        <dt>Runs while empty</dt><dd class="mono">${esc(a.guardEmpty.join(", ") || "—")}</dd>
+        <dt>Reads</dt><dd class="mono">${esc([...a.inputs, ...a.obsIn].join(", ") || "—")}</dd>
+        <dt>Writes</dt><dd class="mono">${esc([...a.outputs, ...a.obsOut].join(", ") || "—")}</dd>
+        <dt>${a.tool ? "Tool" : "Provider"}</dt><dd class="${a.tool ? "mono" : ""}">${esc(a.tool || [a.provider, a.model].filter(Boolean).join(" · ") || "—")}</dd>
+        <dt>State now</dt><dd>${esc(STATE_TEXT[s.state])}${s.runs ? ` · ran ${s.runs}×` : ""}</dd></dl>`;
+      if (a.prompt) h += `<div><h2>Prompt template</h2></div><pre class="code">${esc(a.prompt)}</pre>`;
+      if (a.system) h += `<div><h2>System prompt</h2></div><pre class="code">${esc(a.system)}</pre>`;
+    } else {
+      const v = st.slots[id] || {};
+      const prod = chain.agents.filter(a => a.outputs.includes(id) || a.obsOut.includes(id)).map(a => a.name);
+      const cons = chain.agents.filter(a => a.inputs.includes(id) || a.obsIn.includes(id)).map(a => a.name);
+      h += `<dl class="kv"><dt>Slot</dt><dd class="mono">${esc(id)}${id === chain.goal ? " · goal" : ""}</dd>
+        <dt>Written by</dt><dd>${esc(prod.join(", ") || "initial input")}</dd><dt>Read by</dt><dd>${esc(cons.join(", ") || "—")}</dd>
+        <dt>Value now</dt><dd>${esc(preview(v.value))}${v.writer ? ` · from ${esc(v.writer)}` : ""}</dd></dl>`;
+      if (v.value != null) h += `<pre class="code">${esc(pretty(v.value))}</pre>`;
+    }
+    h += `<div><button type="button" id="btn-clear-sel">Show current event</button></div>`;
+    d.innerHTML = h; $("btn-clear-sel").onclick = () => { selected = null; render(); };
+    return;
+  }
+  $("detail-title").textContent = "Current event";
+  let h = `<dl class="kv"><dt>Event</dt><dd class="mono">#${e.seq ?? idx} · ${esc(e.type || "")}</dd><dt>Actor</dt><dd>${esc(e.actor || "")}</dd>
+    <dt>Pass</dt><dd>${e.iteration ?? "—"}</dd><dt>Time</dt><dd class="mono">${e.t != null ? "+" + fmtMs(e.t) : "—"}</dd>`;
+  if (e.slot) h += `<dt>Slot</dt><dd class="mono">${esc(e.slot)}</dd>`;
+  if (e.type === "check") h += `<dt>Result</dt><dd>${e.result ? "True · agent will execute" : "False · skipped this pass"}</dd>`;
+  if (e.ms != null) h += `<dt>Duration</dt><dd class="mono">${fmtMs(e.ms)}</dd>`;
+  h += `</dl>`;
+  if (e.type === "check") {
+    const a = chain.agents.find(x => x.name === e.agent);
+    if (a) h += `<div class="notice">Fires when <b class="mono">${esc(a.required.join(", ") || "(nothing)")}</b> ${a.required.length === 1 ? "is" : "are"} set${a.guardEmpty.length ? ` and <b class="mono">${esc(a.guardEmpty.join(", "))}</b> is still empty` : ""}.</div>`;
+  }
+  if (e.type === "llm_request") h += `<div><h2>Prompt</h2></div><pre class="code">${esc(e.prompt)}</pre>`;
+  if (e.type === "llm_response") h += `<div><h2>Response${e.stubbed ? " · stubbed" : ""}</h2></div><pre class="code">${esc(e.response)}</pre>`;
+  if (e.type === "write" || (e.type === "read" && e.value != null)) h += `<div><h2>Value</h2></div><pre class="code">${esc(pretty(e.value))}</pre>`;
+  if (e.type === "tool_result" && e.result != null) h += `<div><h2>Tool result</h2></div><pre class="code">${esc(pretty(e.result))}</pre>`;
+  if (e.type === "error") h += `<pre class="code">${esc(e.traceback || e.message)}</pre>`;
+  if (e.type === "run_end" && e.solution != null) h += `<div><h2>Solution</h2></div><pre class="code">${esc(pretty(e.solution))}</pre>`;
+  if (e.type === "agent_added" && e.system) h += `<div><h2>System prompt</h2></div><pre class="code">${esc(e.system)}</pre>`;
+  d.innerHTML = h;
+}
+
+function renderBlackboard(st, e) {
+  const bb = $("bb"); bb.innerHTML = "";
+  const filled = chain.slots.filter(s => st.slots[s] && st.slots[s].set).length;
+  $("bb-count").textContent = `${filled} of ${chain.slots.length} filled`;
+  for (const s of chain.slots) {
+    const v = st.slots[s] || {};
+    const div = document.createElement("div");
+    div.className = "bb-slot" + (e.type === "write" && e.slot === s ? " just" : "");
+    div.innerHTML = `<div class="bb-head"><span class="bb-name">${esc(s)}${s === chain.goal ? ' <span class="pill">goal</span>' : ""}</span><span class="bb-tag">${esc(preview(v.value))}${v.writer && v.set ? " · " + esc(v.writer) : ""}</span></div>`;
+    if (v.value != null) {
+      const det = document.createElement("details"); det.id = "bbd-" + s;
+      if (e.type === "write" && e.slot === s) det.open = true;
+      det.innerHTML = `<summary>Show value</summary><pre class="code">${esc(pretty(v.value))}</pre>`;
+      div.appendChild(det);
+    }
+    bb.appendChild(div);
+  }
+}
+
+/* ------------------------------------------------------------------ playback */
+const isAction = (e) => ACTION_TYPES.has(e.type) || (e.type === "read" && e.loop_guard);
+function nextIndex(dir) {
+  const mode = $("stepmode").value; let i = idx;
+  do { i += dir; } while (i > 0 && i < trace.events.length - 1 && mode === "actions" && !isAction(trace.events[i]));
+  return Math.max(0, Math.min(trace.events.length - 1, i));
+}
+function seek(i) { idx = Math.max(0, Math.min(trace.events.length - 1, i)); render(); }
+function tick() {
+  if (idx >= trace.events.length - 1) { pause(); return; }
+  seek(nextIndex(1));
+  const e = trace.events[idx];
+  const base = e.type === "llm_request" ? 1100 : e.type === "write" || e.type === "start" || e.type === "end" ? 750 : 450;
+  timer = setTimeout(tick, base / Number($("speed").value));
+}
+function play() { if (idx >= trace.events.length - 1) idx = 0; playing = true; selected = null; render(); clearTimeout(timer); timer = setTimeout(tick, 200); }
+function pause() { playing = false; clearTimeout(timer); if (chain) render(); }
+
+/* ------------------------------------------------------------------ loading */
+function load(t, opts = {}) {
+  playing = false; clearTimeout(timer);
+  if (Array.isArray(t.events)) {
+    t.events = t.events.filter(e => !(/^llm_/.test(e.type) && e.agent && e.actor && e.agent !== e.actor && e.actor !== "controller"));
+    t.events.forEach((e, i) => e.seq = i);
+  }
+  trace = t;
+  chain = mergeObserved(inferChain(t.source || ""), t.events || []);
+  if (!t.events || !t.events.length) { t.events = simulate(chain); t.simulated = true; }
+  idx = 0; selected = null;
+  const meta = $("meta");
+  const end = t.events.findLast ? t.events.findLast(e => e.type === "run_end") : [...t.events].reverse().find(e => e.type === "run_end");
+  const errs = t.events.filter(e => e.type === "error").length;
+  meta.innerHTML = `<span class="mono">${esc(t.script || "pipeline")}</span>
+    <span class="pill">${chain.agents.length} agents · ${chain.slots.length} slots</span>
+    <span class="pill">${t.events.length} events</span>` +
+    (t.simulated ? `<span class="pill warn">simulated run</span>` : (t.stubbed_agents && t.stubbed_agents.length ? `<span class="pill warn">LLM stubbed</span>` : `<span class="pill">recorded ${esc((t.recorded_at || "").slice(0, 16).replace("T", " "))}</span>`)) +
+    (errs ? `<span class="pill err">${errs} error${errs > 1 ? "s" : ""}</span>` : end ? (end.solved ? `<span class="pill ok">goal reached</span>` : `<span class="pill err">goal not reached</span>`) : "");
+  const b = $("banner");
+  if (t.simulated) { b.hidden = false; b.innerHTML = `<b>Simulated run.</b> No trace was loaded, so this replay follows the controller's rules over the inferred chain: each pass, every agent in registration order runs if its inputs are set and its output is still empty. Load a recorded trace to see real prompts, responses and timings.`; }
+  else if (t.stubbed_agents && t.stubbed_agents.length) { b.hidden = false; b.innerHTML = `<b>Sample trace.</b> Recorded by running the real agora controller on <span class="mono">${esc(t.script)}</span>, with LLM responses replaced by canned text (no API key in the recording environment). The control flow, slot reads and writes are real; the citations are placeholders.`; }
+  else b.hidden = true;
+  if (opts.message) { b.hidden = false; b.innerHTML = opts.message; }
+  drawGraph(); drawTimeline(); drawLog(); render();
+}
+function readFile(input, cb) {
+  const f = input.files && input.files[0]; if (!f) return;
+  const r = new FileReader(); r.onload = () => cb(String(r.result), f.name); r.readAsText(f); input.value = "";
+}
+$("file-trace").onchange = (ev) => readFile(ev.target, (txt, name) => {
+  try { const t = JSON.parse(txt); if (!Array.isArray(t.events)) throw new Error("no events array"); t.script ??= name; load(t); }
+  catch (err) { const b = $("banner"); b.hidden = false; b.innerHTML = `<b>Could not read ${esc(name)}.</b> Expected a trace written by agora_recorder.py (${esc(err.message)}).`; }
+});
+$("file-py").onchange = (ev) => readFile(ev.target, (txt, name) => {
+  const c = inferChain(txt);
+  if (!c.agents.length) { const b = $("banner"); b.hidden = false; b.innerHTML = `<b>No agents found in ${esc(name)}.</b> Expected classes deriving from <span class="mono">Agent</span> with <span class="mono">can_execute</span> and <span class="mono">execute</span> methods.`; return; }
+  load({ script: name, source: txt, events: [] });
+});
+const SAMPLE = JSON.parse($("sample-trace").textContent);
+$("btn-sample").onclick = () => load(structuredClone(SAMPLE));
+
+/* ------------------------------------------------------------------ controls */
+$("btn-play").onclick = () => playing ? pause() : play();
+$("btn-prev").onclick = () => { pause(); seek(nextIndex(-1)); };
+$("btn-next").onclick = () => { pause(); seek(nextIndex(1)); };
+$("btn-first").onclick = () => { pause(); seek(0); };
+$("btn-last").onclick = () => { pause(); seek(trace.events.length - 1); };
+$("scrub").oninput = (ev) => { pause(); seek(+ev.target.value); };
+$("show-reads").onchange = () => { drawLog(); render(); };
+$("show-checks").onchange = () => { drawLog(); render(); };
+document.addEventListener("keydown", (ev) => {
+  if (ev.target.closest && ev.target.closest("input, select, textarea, [role=button], .log-row")) { if (ev.target.id !== "scrub") return; }
+  if (ev.key === " ") { ev.preventDefault(); playing ? pause() : play(); }
+  else if (ev.key === "ArrowRight") { ev.preventDefault(); pause(); seek(nextIndex(1)); }
+  else if (ev.key === "ArrowLeft") { ev.preventDefault(); pause(); seek(nextIndex(-1)); }
+  else if (ev.key === "Home") { pause(); seek(0); }
+  else if (ev.key === "End") { pause(); seek(trace.events.length - 1); }
+});
+
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (chain) { drawGraph(); render(); } }, 150); });
+load(structuredClone(SAMPLE));
+// Open on an informative frame: the moment the first agent writes its output.
+const firstWrite = trace.events.findIndex(e => e.type === "write");
+if (firstWrite > 0) seek(firstWrite);
+})();
+</script>
+</body>
+</html>

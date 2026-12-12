@@ -1,10 +1,38 @@
 role: SentimentByAttribute
-description: Calculates weighted average sentiment
-  and review prevalence for accepted Airbnb
-  service attributes.
+description: >
+  Computes the average VADER compound review sentiment for each accepted
+  service attribute, weighted by each review's topic proportion. Reports
+  each attribute's topic prevalence and compares its sentiment with the
+  unweighted mean sentiment of all analyzed reviews, rather than with zero.
 
+# sentiments: review-level VADER results; use the compound column.
+# theta: review-topic proportions, with rows aligned to sentiments.
+# service_attributes: accepted topic IDs and their attribute names.
 in_slots: [sentiments, theta, service_attributes]
 
+# Required tool calculations for N reviews and accepted topic k:
+#   sentiment_k = sum(theta[i, k] * compound[i]) / sum(theta[i, k])
+#   share_k = sum(theta[i, k]) / N
+#   overall_sentiment = sum(compound[i]) / N
+#   sentiment_gap_k = sentiment_k - overall_sentiment
+# Use all analyzed reviews for N and the overall baseline, not only reviews
+# assigned to accepted attributes. Do not renormalize shares after filtering
+# rejected topics; accepted attribute shares need not sum to one.
+# A share is a fraction in [0, 1], not a count of explicit mentions.
+# Attribute sentiment is associated whole-review sentiment, not a separate
+# sentiment classification of the words describing that attribute.
+# Below-average sentiment must not automatically be described as negative.
+#
+# Return attribute_sentiments keyed by accepted topic ID, each containing:
+#   attribute: supplied attribute name
+#   sentiment: topic-weighted mean compound score
+#   share: topic prevalence as a fraction
+#   sentiment_gap: signed difference from overall_sentiment
+# Return overall_sentiment as a scalar alongside attribute_sentiments.
+# Reject empty inputs, non-finite values and misaligned review rows. For a
+# zero-weight topic, return share 0 and null sentiment and sentiment_gap.
 out_slots: [attribute_sentiments, overall_sentiment]
 
+# This is a deterministic tool agent; a prompt would not execute calculations.
+# The named function must implement this contract and be registered with Agora.
 tool: calculate_attribute_sentiment
