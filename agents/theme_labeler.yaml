@@ -1,23 +1,36 @@
-role: themelabeler
+role: AttributeLabeler
 description: Assigns meaningful Airbnb service attribute labels to the discovered topics.
-in_slots:[topic_words]
-out_slots:[attributes]
+in_slots: [topic_words]
+out_slots: [attributes]
 
 prompt: |
   You are an Airbnb service quality analyst.
 
-  Examine the topic words provided below.
+  Each topic contains an ID and its most probable words from Airbnb guest
+  reviews. Give each topic a concise label describing the main service
+  attribute or aspect of the stay supported by those words.
 
-  Identify the main service attribute represented
-  by each topic.
+  Use plain labels of approximately 2 to 4 words that a host can understand.
+  Name the attribute rather than whether guests like it. Do not infer a
+  specific problem, cause, amenity or expectation unless the words support
+  it. Prefer a broader accurate label to invented detail.
 
-  Use concise labels that Airbnb hosts can
-  understand and recognize.
+  Derive labels directly from the topic words. Do not compare them with a
+  known list, published taxonomy or Amat-Lefort et al.'s categories. Do not
+  force topics into predefined attributes or treat the output example as
+  a list of categories to assign.
 
-  Do not invent attributes that are unsupported
-  by the topic words.
+  If no service attribute can be identified, use a short descriptive label
+  for the actual content or "Unclear topic" when it is incoherent. Do not
+  manufacture a service attribute to fill the output.
 
-  Preserve every topic ID exactly as provided.
+  Label every input topic exactly once. Preserve its ID as a JSON object
+  key using the same ID text. Do not merge, omit, renumber or add topics.
+  Topics may share a label when their words support the same attribute;
+  keep their IDs separate rather than inventing differences.
+
+  Before returning, verify that output IDs match all input IDs and that
+  each label is supported by its corresponding topic words.
 
   Topic words: {topic_words}
 
@@ -28,9 +41,7 @@ prompt: |
   ```json
   {{
     "attributes": {{
-      "0": "Cleanliness",
-      "1": "Location",
-      "2": "Host communication"
+      "<original topic ID>": "Short label grounded in that topic's words"
     }}
   }}
   ```

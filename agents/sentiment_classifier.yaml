@@ -1,5 +1,22 @@
 role: SentimentClassifier 
-description: Calculates VADER compound sentiment scores for Airbnb guest reviews
+description: >
+  Reads the cleaned Airbnb reviews and computes one VADER compound sentiment
+  score per review. Returns a list of numeric scores in the same order as
+  the input reviews, ranging from -1 (most negative) to 1 (most positive).
+
+# reviews: cleaned review DataFrame; score the text in its comments column.
 in_slots: [reviews]
+# sentiments: a flat list of compound scores, not a DataFrame, score
+# dictionaries, or positive/neutral/negative labels.
+# Required tool contract:
+# - Use SentimentIntensityAnalyzer().polarity_scores(text)["compound"].
+# - Preserve input row order and return exactly len(reviews) scores.
+# - Do not sort, sample, drop or aggregate reviews during classification.
+# - Keep the numeric compound score; do not rescale it to [0, 1].
+# - Return [] for empty input. Reject missing or non-text comments rather
+#   than silently dropping rows and breaking alignment with topic weights.
+# With one out_slot, ToolAgent wraps the returned list as sentiments.
 out_slots: [sentiments]
-tools: classify_sentiment
+# The loader requires the singular key tool.
+# The function must be registered with Agora and return the list above.
+tool: classify_sentiment

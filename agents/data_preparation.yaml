@@ -1,5 +1,5 @@
 role: DataPreparation
-description: Cleans Airbnb reviews by removing duplicates, missing review text and unsuitable records.
+description: Cleans Airbnb reviews (missing and duplicate reviews, very short reviews, reviews in languages other than English, and templated messages such as “The host canceled this reservation … days before arrival.” , text normalization, and unsuitable records.)
 in_slots: [corpus_file]
 out_slots: [reviews, cleaning_stats]
-tool: prepare reviews
+tool: prepare_reviews

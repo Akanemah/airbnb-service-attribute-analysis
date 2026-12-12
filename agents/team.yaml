@@ -1,0 +1,10 @@
+Team:
+  solution: narrative
+  agents:
+    - DataPreparation
+    - TopicModeling
+    - ThemeScreening
+    - ThemeLabeler
+    - SentimentClassifier
+    - SentimentByDistribute
+    - HostReport

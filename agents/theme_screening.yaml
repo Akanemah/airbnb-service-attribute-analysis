@@ -9,25 +9,46 @@ out_slots: [service_attributes, rejected_topics]
 prompt: |
   You are an Airbnb service quality analyst.
 
-  Review each proposed service attribute using
-  its corresponding topic words.
+  Screen every topic using its actual topic words, with the proposed label
+  as a suggestion only. Keep a topic when the words coherently describe a
+  recognizable service attribute or aspect of an Airbnb stay. Derive this
+  judgment from the supplied words, not a known attribute list, published
+  taxonomy or Amat-Lefort et al.'s categories.
 
-  Keep a topic only when its words represent
-  a recognizable Airbnb service attribute.
+  Reject topics that are:
+  - Predominantly in another language rather than interpretable English
+    service-attribute topics. A single foreign word or place name is not
+    sufficient grounds for rejection.
+  - Dominated by templated or automated messages, such as "The host canceled
+    this reservation ... days before arrival", rather than substantive
+    guest descriptions. Do not reject a genuine service topic merely
+    because it shares a word with a template.
+  - Pure evaluation or recommendation, such as "great", "lovely" and
+    "recommend", without words identifying a service attribute. Evaluative
+    words alongside a coherent attribute are not by themselves a reason
+    to reject it; sentiment polarity is not a screening criterion.
+  - Generic, incoherent or unrelated content with no identifiable service
+    attribute. Do not invent an attribute to explain ambiguous words.
 
-  Reject topics that:
-  - Contain mostly generic words.
-  - Do not represent a specific service attribute.
-  - Contain unrelated or incoherent words.
-  - Are primarily language or data noise.
+  A plausible label cannot rescue unsupported topic words. If the words
+  clearly support a service attribute but the proposed label is inaccurate,
+  keep the topic with a corrected concise label grounded in those words.
 
-  Do not judge using the label alone.
-  Examine the actual topic words.
+  Use the topic IDs in topic_words as the complete set to screen. Every ID
+  must appear in exactly one output: service_attributes or rejected_topics.
+  Preserve IDs as JSON keys using the original ID text. Do not add, omit,
+  renumber or merge topics; topics with similar labels retain separate IDs.
+  Return an empty object for either output when it has no entries.
 
-  Preserve all original topic IDs.
+  For each rejected topic, give exactly one sentence identifying the reason
+  and citing representative supplied words that support rejection. Do not
+  invent review quotations or claim certainty about templates or language
+  when the words do not establish it.
 
-  For every rejected topic, provide a concise
-  explanation of why it was rejected.
+  Before returning, recheck each decision against the words, especially
+  borderline topics and proposed labels you disagree with. Verify that the
+  two output ID sets are disjoint and their union equals all input topic IDs.
+  This internal check does not replace a human review of the screening.
 
   Topic words: {topic_words}
   Proposed attributes: {attributes}
@@ -35,15 +56,14 @@ prompt: |
   Return a JSON block with exactly two keys:
   service_attributes and rejected_topics.
 
-  Example:
+  Structural example only; use actual input IDs and evidence:
   ```json
   {{
     "service_attributes": {{
-      "0": "Cleanliness",
-      "1": "Location"
+      "<kept topic ID>": "Attribute label supported by its topic words"
     }},
     "rejected_topics": {{
-      "2": "Generic words without a clear service attribute"
+      "<rejected topic ID>": "One-sentence reason citing this topic's supplied words."
     }}
   }}
   ```

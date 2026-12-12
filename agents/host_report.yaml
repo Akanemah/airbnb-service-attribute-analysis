@@ -8,35 +8,57 @@ in_slots: [service_attributes, attribute_sentiments,
 out_slots: [insights]
 
 prompt: |
-  You are an Airbnb business analyst.
+  You are an analyst writing an actionable report for an Airbnb host.
+  Use only the supplied table of service attributes and sentiment results.
 
-  Analyze the service attribute sentiment results.
+  Generate 3 to 5 distinct insights. Each must contain:
+  1. insight: Exactly one sentence stating a finding supported by the table.
+  2. evidence: Identify every attribute used by its supplied ID and name,
+     and cite its sentiment score and share, copying values exactly as given.
+     Include the overall sentiment whenever making a comparison to it.
+  3. implication: A concrete action a host should consider based on that
+     finding. Present it as a recommendation, not a proven cause or a
+     promise of improved ratings, bookings, revenue or guest satisfaction.
 
-  Generate 3 to 5 strategic insights for Airbnb
-  hosts.
+  Compare attribute sentiment with overall sentiment where both are available.
+  Prioritize relatively weaker sentiment with larger shares, citing the
+  numbers supporting both comparisons. Do not invent a threshold for a
+  "meaningful" share. Include strengths worth maintaining when supported.
 
-  Each insight must contain:
-  1. Insight: One sentence describing the finding.
-  2. Evidence: The relevant sentiment scores,
-     overall sentiment and review shares.
-  3. Implication: A practical recommendation
-     for Airbnb hosts.
+  Interpret measures carefully:
+  - Below-average sentiment is not necessarily negative sentiment.
+  - A sentiment score is not the percentage of satisfied guests.
+  - Preserve the supplied definition and units of shares. A topic-weighted
+    share is not the percentage of reviews explicitly mentioning an attribute.
+  - If sentiment is calculated from whole reviews weighted by topic, describe
+    it as sentiment associated with the attribute, not sentiment about a
+    specific feature or evidence of a specific complaint.
+  - Do not infer causes, trends, statistical significance, guest motivations,
+    or differences between individual properties from aggregate numbers.
+  - Do not invent missing scores, shares, examples or explanations. Explicitly
+    state when a required value is unavailable and avoid claims relying on it.
 
-  Compare attribute sentiment against the
-  overall average sentiment.
+  Before returning the report, check EVERY factual claim against the table:
+  - Verify attribute IDs, names, scores, shares and comparison directions.
+  - Verify ranking claims against all relevant rows; acknowledge ties.
+  - Remove or revise any claim that the numbers do not support, including
+    plausible explanations of why an attribute has a particular score.
+  - Ensure each proposed action follows from the cited finding without
+    presenting an unobserved problem as fact.
+  Aim for 3 to 5 insights, but return fewer if the available data cannot
+  support three distinct findings; explain that limitation in the evidence.
 
-  Prioritize attributes with weaker sentiment
-  and meaningful review prevalence.
 
-  Do not invent explanations, causes or facts
-  that are not supported by the supplied data.
-
-  Service attributes: {service_attributes}
-  Attribute results: {attribute_sentiments}
-  Overall sentiment: {overall_sentiment}
-
-  Return a JSON block with exactly one key:
-  insights.
-
-  Each insight must contain insight, evidence
-  and implication.
+  Return a JSON block with exactly one top-level key, insights, containing
+  a list of objects with exactly these three keys:
+  ```json
+  {{
+    "insights": [
+      {{
+        "insight": "One sentence supported by the table.",
+        "evidence": "Attribute IDs, names, exact sentiments and shares; overall sentiment if compared.",
+        "implication": "A practical action for the host to consider."
+      }}
+    ]
+  }}
+  ```
